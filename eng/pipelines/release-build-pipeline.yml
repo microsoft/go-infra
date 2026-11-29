@@ -122,11 +122,7 @@ extends:
               releaseVersion: ${{ parameters.releaseVersion }}
               releaseIssue: ${{ parameters.releaseIssue }}
               retryInstructionsFlags: '-checkboxes'
-              variables:
-                # Set a variable for each polling parameter. If a variable starts off with 'nil', it
-                # will be overridden with a logging command as the pipeline moves on. Variables are
-                # dynamic (unlike parameters) and the final state of the variables is checked at the
-                # end of the build to provide a starting point for a retry if necessary.
+              retryParameters:
                 poll1MicrosoftGoPRNumber: ${{ parameters.poll1MicrosoftGoPRNumber }}
                 poll2MicrosoftGoCommitHash: ${{ parameters.poll2MicrosoftGoCommitHash }}
                 poll3MicrosoftGoBuildID: ${{ parameters.poll3MicrosoftGoBuildID }}

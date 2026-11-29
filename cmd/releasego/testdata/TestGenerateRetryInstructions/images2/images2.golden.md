@@ -35,13 +35,13 @@ For an overview of the release process, see [the release process docs](https://g
 
 1 -  Copy this value:
 
-**1987093**
+**poll2MicrosoftGoImagesBuildID=1987093**
 
 
 2 -  Press **Run new**
 
 
-3 -  Paste the number into field **2**
+3 -  Paste the full value into field **2**
 
 
 

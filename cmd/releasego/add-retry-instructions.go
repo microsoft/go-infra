@@ -30,6 +30,7 @@ func init() {
 This command creates a temp markdown file and uses the 'task.uploadsummary' logging command to
 upload and attach it to the currently running build. Scans the environment for polling variables
 passed to the agent by AzDO that should be used to retry the currently running release build.
+If setup failed before those variables were set, uses the original retry parameters when available.
 
 The temp markdown file is not cleaned up, to allow AzDO time to process the logging command.
 `,
@@ -55,18 +56,11 @@ func handleAddRetryInstructions(p subcmd.ParseFunc) error {
 		return err
 	}
 
-	for _, env := range os.Environ() {
-		a, err := newEnvArg(env)
-		if err != nil {
-			return err
-		}
-		if a == nil || a.Value == "nil" {
-			continue
-		}
-		if args.LastNonNilEnv == nil || args.LastNonNilEnv.Index < a.Index {
-			args.LastNonNilEnv = a
-		}
+	last, err := lastRetryArg(os.Environ(), os.Getenv(retryParametersEnv))
+	if err != nil {
+		return err
 	}
+	args.LastNonNilEnv = last
 
 	content, err := generateContent(args)
 	if err != nil {
@@ -101,14 +95,59 @@ func handleAddRetryInstructions(p subcmd.ParseFunc) error {
 	return nil
 }
 
+func lastRetryArg(env []string, initialParameters string) (*envArg, error) {
+	last, hasPollingVars, err := lastPollArg(env)
+	if err != nil {
+		return nil, err
+	}
+	if hasPollingVars || initialParameters == "" {
+		return last, nil
+	}
+
+	// Setup can fail before the validation step sets the polling variables.
+	parameters, err := parseRetryParameters(initialParameters)
+	if err != nil {
+		return nil, err
+	}
+	initial := make([]string, 0, len(parameters))
+	for name, value := range parameters {
+		initial = append(initial, name+"="+value)
+	}
+	last, _, err = lastPollArg(initial)
+	return last, err
+}
+
+func lastPollArg(env []string) (*envArg, bool, error) {
+	var last *envArg
+	hasPollingVars := false
+	for _, entry := range env {
+		a, err := newEnvArg(entry)
+		if err != nil {
+			return nil, false, err
+		}
+		if a == nil {
+			continue
+		}
+		hasPollingVars = true
+		if strings.EqualFold(a.Value, "nil") {
+			continue
+		}
+		if last == nil || last.Index < a.Index {
+			last = a
+		}
+	}
+	return last, hasPollingVars, nil
+}
+
 // Match env vars like "poll1buildId=123" with the number and value in groups. If there are
 // multiple "=", treat the leftmost one as the separator. Ignore case.
-var reg = regexp.MustCompile(`(?i)poll(\d+)(.+?)=(.*)`)
+var reg = regexp.MustCompile(`(?i)^poll(\d+)([^=]+)=(.*)$`)
 
 type envArg struct {
-	Value string
-	Name  string
-	Index int
+	Value        string
+	Name         string
+	Index        int
+	LabeledValue string
 }
 
 func newEnvArg(envVar string) (*envArg, error) {
@@ -119,9 +158,12 @@ func newEnvArg(envVar string) (*envArg, error) {
 		if err != nil {
 			return nil, fmt.Errorf("match 1 is not an int: %w", err)
 		}
-		value := matches[3]
-
-		return &envArg{value, matches[2], num}, nil
+		return &envArg{
+			Value:        matches[3],
+			Name:         matches[2],
+			Index:        num,
+			LabeledValue: envVar,
+		}, nil
 	}
 	return nil, nil
 }

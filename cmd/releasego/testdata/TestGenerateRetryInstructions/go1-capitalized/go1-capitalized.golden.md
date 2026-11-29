@@ -31,13 +31,13 @@ For an overview of the release process, see [the release process docs](https://g
 
 1 -  Copy this value:
 
-**42**
+**POLL1MICROSOFTGOPRNUMBER=42**
 
 
 2 -  Press **Run new**
 
 
-3 -  Paste the number into field **1**
+3 -  Paste the full value into field **1**
 
 
 
