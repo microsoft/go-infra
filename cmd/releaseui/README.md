@@ -40,6 +40,9 @@ cmd/releaseui/internal/goimages/     Go-images targets, allowlists, state, and g
 cmd/releaseui/internal/goinfra/      Go-infra targets, allowlists, state, and graph
 ```
 
+The Azure Pipeline and Repos adapters use the v7 SDK and shared `azdo` client constructors
+for resource-area discovery and non-JSON error reporting.
+
 The reusable host uses its private Azure Boards store by default. Callers that need another backend
 can supply `releaseui.WithReleaseRunStore`. The neutral clients accept service-level requests. A release package decides which repository,
 pipeline, branch, workflow, labels, and parameters are allowed before calling them. The command

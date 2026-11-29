@@ -6,10 +6,13 @@ package repo
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
-	azdogit "github.com/microsoft/azure-devops-go-api/azuredevops/git"
+	azdogit "github.com/microsoft/azure-devops-go-api/azuredevops/v7/git"
 )
 
 type staticToken string
@@ -94,6 +97,62 @@ func TestVerifyCommit(t *testing.T) {
 	}})
 	if err := client.VerifyCommit(context.Background(), commit); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestVerifyCommitWithSDKClient(t *testing.T) {
+	const commit = "81ce9afc2b75ec4e153dd15fc3c7539b12024945"
+	for _, outage := range []bool{false, true} {
+		t.Run(fmt.Sprintf("outage=%t", outage), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+				if request.Header.Get("Authorization") != "Bearer test-token" {
+					t.Error("SDK request did not use the configured bearer token")
+					response.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				if request.Header.Get("X-TFS-FedAuthRedirect") != "Suppress" {
+					t.Error("SDK request did not suppress sign-in redirects")
+				}
+				response.Header().Set("Content-Type", "application/json")
+				switch {
+				case request.Method == http.MethodOptions && request.URL.Path == "/_apis":
+					fmt.Fprint(response, `{"count":2,"value":[
+						{"id":"e81700f7-3be2-46de-8624-2eb35882fcaa","area":"location","resourceName":"resourceAreas","routeTemplate":"_apis/resourceAreas/{areaId}","minVersion":"1.0","maxVersion":"7.1","releasedVersion":"7.1","resourceVersion":1},
+						{"id":"c2570c3b-5b3f-41b8-98bf-5407bfde8d58","area":"git","resourceName":"commits","routeTemplate":"{project}/_apis/git/repositories/{repositoryId}/commits/{commitId}","minVersion":"1.0","maxVersion":"7.1","releasedVersion":"7.1","resourceVersion":1}
+					]}`)
+				case request.Method == http.MethodGet && request.URL.Path == "/_apis/resourceAreas":
+					fmt.Fprint(response, `{"count":0,"value":[]}`)
+				case request.Method == http.MethodGet && request.URL.Path == "/internal/_apis/git/repositories/microsoft-go-images/commits/"+commit:
+					if outage {
+						response.Header().Set("Content-Type", "text/html")
+						response.WriteHeader(http.StatusServiceUnavailable)
+						fmt.Fprint(response, "<html>maintenance window: test-token</html>")
+						return
+					}
+					fmt.Fprintf(response, `{"commitId":%q}`, commit)
+				default:
+					t.Errorf("unexpected SDK request: %s %s", request.Method, request.URL.Path)
+					http.NotFound(response, request)
+				}
+			}))
+			defer server.Close()
+			client, err := NewClient(server.URL, "internal", "microsoft-go-images", staticToken("test-token"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = client.VerifyCommit(t.Context(), commit)
+			if outage {
+				if err == nil || !strings.Contains(err.Error(), "maintenance window") ||
+					strings.Contains(err.Error(), "test-token") || !strings.Contains(err.Error(), "[REDACTED]") {
+
+					t.Fatalf("error = %v, want redacted outage details", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

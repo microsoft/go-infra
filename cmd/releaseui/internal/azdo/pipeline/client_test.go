@@ -6,13 +6,14 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	azdobuild "github.com/microsoft/azure-devops-go-api/azuredevops/build"
+	azdobuild "github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
 )
 
 type staticToken string
@@ -156,6 +157,74 @@ func TestGetDefinition(t *testing.T) {
 		definition.YAMLPath != "eng/pipeline/go-docker-rolling-internal-pipeline.yml" {
 
 		t.Fatalf("definition = %#v", definition)
+	}
+}
+
+func TestGetDefinitionWithSDKClient(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		failurePath string
+	}{
+		{name: "definition"},
+		{name: "discovery outage", failurePath: "/_apis/resourceAreas"},
+		{name: "definition outage", failurePath: "/internal/_apis/build/definitions/1023"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+				if request.Header.Get("Authorization") != "Bearer test-token" {
+					t.Error("SDK request did not use the configured bearer token")
+					response.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				if request.Header.Get("X-TFS-FedAuthRedirect") != "Suppress" {
+					t.Error("SDK request did not suppress sign-in redirects")
+				}
+				if request.URL.Path == test.failurePath {
+					response.Header().Set("Content-Type", "text/html")
+					response.WriteHeader(http.StatusServiceUnavailable)
+					fmt.Fprint(response, "<html>maintenance window: test-token</html>")
+					return
+				}
+				response.Header().Set("Content-Type", "application/json")
+				switch {
+				case request.Method == http.MethodOptions && request.URL.Path == "/_apis":
+					fmt.Fprint(response, `{"count":2,"value":[
+						{"id":"e81700f7-3be2-46de-8624-2eb35882fcaa","area":"location","resourceName":"resourceAreas","routeTemplate":"_apis/resourceAreas/{areaId}","minVersion":"1.0","maxVersion":"7.1","releasedVersion":"7.1","resourceVersion":1},
+						{"id":"dbeaf647-6167-421a-bda9-c9327b25e2e6","area":"build","resourceName":"definitions","routeTemplate":"{project}/_apis/build/definitions/{definitionId}","minVersion":"2.0","maxVersion":"7.1","releasedVersion":"7.1","resourceVersion":7}
+					]}`)
+				case request.Method == http.MethodGet && request.URL.Path == "/_apis/resourceAreas":
+					fmt.Fprint(response, `{"count":0,"value":[]}`)
+				case request.Method == http.MethodGet && request.URL.Path == "/internal/_apis/build/definitions/1023":
+					fmt.Fprint(response, `{"id":1023,"name":"microsoft-go-images (official)","queueStatus":"enabled","repository":{"defaultBranch":"refs/heads/microsoft/main","name":"microsoft-go-images"},"process":{"yamlFilename":"eng/pipeline/go-docker-rolling-internal-pipeline.yml"}}`)
+				default:
+					t.Errorf("unexpected SDK request: %s %s", request.Method, request.URL.Path)
+					http.NotFound(response, request)
+				}
+			}))
+			defer server.Close()
+			client, err := NewClient(server.URL, "internal", server.Client(), staticToken("test-token"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			definition, err := client.GetDefinition(t.Context(), 1023)
+			if test.failurePath != "" {
+				if err == nil || !strings.Contains(err.Error(), "maintenance window") ||
+					strings.Contains(err.Error(), "test-token") || !strings.Contains(err.Error(), "[REDACTED]") {
+
+					t.Fatalf("error = %v, want redacted outage details", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if definition.QueueStatus != "enabled" || definition.DefaultBranch != "refs/heads/microsoft/main" ||
+				definition.Repository != "microsoft-go-images" ||
+				definition.YAMLPath != "eng/pipeline/go-docker-rolling-internal-pipeline.yml" {
+
+				t.Fatalf("definition = %#v", definition)
+			}
+		})
 	}
 }
 

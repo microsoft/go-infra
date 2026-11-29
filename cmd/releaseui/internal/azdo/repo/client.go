@@ -15,8 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/microsoft/azure-devops-go-api/azuredevops"
-	azdogit "github.com/microsoft/azure-devops-go-api/azuredevops/git"
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
+	azdogit "github.com/microsoft/azure-devops-go-api/azuredevops/v7/git"
+	"github.com/microsoft/go-infra/azdo"
 )
 
 var commitPattern = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
@@ -203,7 +204,7 @@ func (c *Client) createGitClient(ctx context.Context) (gitClient, string, error)
 	connection.AuthorizationString = "Bearer " + token
 	timeout := sdkRequestTimeout
 	connection.Timeout = &timeout
-	client, err := azdogit.NewClient(ctx, connection)
+	client, err := azdo.NewGitClient(ctx, connection)
 	return client, token, err
 }
 

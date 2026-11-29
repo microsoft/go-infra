@@ -19,8 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/microsoft/azure-devops-go-api/azuredevops"
-	azdobuild "github.com/microsoft/azure-devops-go-api/azuredevops/build"
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
+	azdobuild "github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
+	"github.com/microsoft/go-infra/azdo"
 )
 
 const (
@@ -204,7 +205,7 @@ func (c *Client) createBuildClient(ctx context.Context) (buildClient, string, er
 		timeout = httpClient.Timeout
 	}
 	connection.Timeout = &timeout
-	client, err := azdobuild.NewClient(ctx, connection)
+	client, err := azdo.NewBuildClient(ctx, connection)
 	return client, token, err
 }
 

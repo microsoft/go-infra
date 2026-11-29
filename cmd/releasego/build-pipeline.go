@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/microsoft/azure-devops-go-api/azuredevops/build"
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
 	"github.com/microsoft/go-infra/azdo"
 	"github.com/microsoft/go-infra/stringutil"
 	"github.com/microsoft/go-infra/subcmd"
@@ -109,8 +109,6 @@ func handleBuildPipeline(p subcmd.ParseFunc) error {
 
 	ctx := context.Background()
 
-	// Make our own client. The AzDO library doesn't support the 7.1 API needed to pass parameters:
-	// https://docs.microsoft.com/en-us/rest/api/azure/devops/build/builds/queue?view=azure-devops-rest-7.1
 	client := http.Client{
 		// Generous timeout. Maximum observed time on dev machine during development: 10 seconds.
 		Timeout: time.Minute * 3,
