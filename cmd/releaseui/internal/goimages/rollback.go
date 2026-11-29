@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// Package goimages implements the Go-images release processes and their external operations.
 package goimages
 
 import (

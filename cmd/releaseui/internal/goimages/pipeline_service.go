@@ -1,8 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// Package goimages provides the narrowly allowlisted execution service for the official
-// go-images pipeline, including normal, rollback, and test releases.
 package goimages
 
 import (

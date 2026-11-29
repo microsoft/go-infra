@@ -45,48 +45,6 @@ func (ExecCommandRunner) Run(ctx context.Context, input []byte, args ...string) 
 	return nil, fmt.Errorf("gh %s: %w: %s", firstArg(args), err, message)
 }
 
-func firstArg(args []string) string {
-	if len(args) == 0 {
-		return "command"
-	}
-	return args[0]
-}
-
-// Client performs GitHub operations through a fixed hostname.
-type Client struct {
-	host             string
-	runner           CommandRunner
-	sleep            func(context.Context, time.Duration) error
-	newCorrelationID func() (string, error)
-	discoveryPeriod  time.Duration
-	pollInterval     time.Duration
-}
-
-// New creates a GitHub client for host.
-func New(host string, runner CommandRunner) (*Client, error) {
-	if strings.TrimSpace(host) == "" {
-		return nil, errors.New("GitHub hostname is empty")
-	}
-	if runner == nil {
-		return nil, errors.New("GitHub command runner is nil")
-	}
-	return &Client{
-		host: host, runner: runner, sleep: sleep, newCorrelationID: newCorrelationID,
-		discoveryPeriod: 2 * time.Minute, pollInterval: 5 * time.Second,
-	}, nil
-}
-
-func sleep(ctx context.Context, delay time.Duration) error {
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
-}
-
 // Repository identifies one GitHub repository.
 type Repository struct {
 	Owner string
@@ -172,6 +130,30 @@ type WorkflowRun struct {
 	Actor        struct {
 		Login string `json:"login"`
 	} `json:"actor"`
+}
+
+// Client performs GitHub operations through a fixed hostname.
+type Client struct {
+	host             string
+	runner           CommandRunner
+	sleep            func(context.Context, time.Duration) error
+	newCorrelationID func() (string, error)
+	discoveryPeriod  time.Duration
+	pollInterval     time.Duration
+}
+
+// New creates a GitHub client for host.
+func New(host string, runner CommandRunner) (*Client, error) {
+	if strings.TrimSpace(host) == "" {
+		return nil, errors.New("GitHub hostname is empty")
+	}
+	if runner == nil {
+		return nil, errors.New("GitHub command runner is nil")
+	}
+	return &Client{
+		host: host, runner: runner, sleep: sleep, newCorrelationID: newCorrelationID,
+		discoveryPeriod: 2 * time.Minute, pollInterval: 5 * time.Second,
+	}, nil
 }
 
 // AuthStatus verifies local gh authentication for the configured hostname.
@@ -382,14 +364,6 @@ func (c *Client) DispatchWorkflow(ctx context.Context, workflow Workflow, inputs
 	}
 }
 
-func newCorrelationID() (string, error) {
-	data := make([]byte, 16)
-	if _, err := rand.Read(data); err != nil {
-		return "", err
-	}
-	return "release-ui-" + hex.EncodeToString(data), nil
-}
-
 // GetWorkflowRun reads and validates one existing run without dispatching or polling.
 func (c *Client) GetWorkflowRun(ctx context.Context, workflow Workflow, id int64) (WorkflowRun, error) {
 	if err := workflow.validate(); err != nil {
@@ -489,4 +463,30 @@ func (c *Client) getJSON(ctx context.Context, endpoint string, target any) error
 		return fmt.Errorf("decode GitHub response: %w", err)
 	}
 	return nil
+}
+
+func firstArg(args []string) string {
+	if len(args) == 0 {
+		return "command"
+	}
+	return args[0]
+}
+
+func sleep(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func newCorrelationID() (string, error) {
+	data := make([]byte, 16)
+	if _, err := rand.Read(data); err != nil {
+		return "", err
+	}
+	return "release-ui-" + hex.EncodeToString(data), nil
 }

@@ -26,12 +26,16 @@ No HTML, JavaScript, or route change is required.
 Keep process policy separate from reusable mechanics:
 
 ```text
-releaseui/                           Local HTTP lifecycle, UI, execution, and built-in storage
+releaseui/                           Caller-facing configuration and startup API
 releaseui/contract/                  Process and durable-state contracts
+releaseui/coordinator/               Step graph execution and shared state controls
 releaseui/snapshot/                  Typed JSON encoding and strict snapshot decoding
 releaseui/releaseinput/              Process input definitions, parsing, and Go field bindings
+releaseui/runstore/                  Durable records, published views, and storage contracts
+releaseui/internal/server/           HTTP routes and embedded browser UI
+releaseui/internal/processrun/       Planning, execution, checkpoints, restoration, and history
+releaseui/internal/processregistry/  Process registration and metadata
 releaseui/internal/azdorunstore/     Azure Boards release storage
-releaseui/internal/runstore/         Private durable-state and storage contracts
 azdo/token/                          Azure CLI token acquisition and caching
 azdo/workitem/                       General Azure Boards work-item client
 cmd/releaseui/internal/azdo/pipeline/ Azure Pipeline reads and queue transport
@@ -42,10 +46,14 @@ cmd/releaseui/internal/goinfra/      Go-infra targets, allowlists, state, and gr
 ```
 
 The reusable host uses its private Azure Boards store by default. Callers that need another backend
-can supply `releaseui.WithReleaseRunStore`. The neutral clients accept service-level requests. A release package decides which repository,
+can supply `releaseui.WithRunStore`. The neutral clients accept service-level requests. A release package decides which repository,
 pipeline, branch, workflow, labels, and parameters are allowed before calling them. The command
 only parses flags, constructs those dependencies, and registers processes. `releaseui.ListenAndServe`
 owns loopback binding, HTTP timeouts, serving, and graceful shutdown.
+
+In each real process package, `process.go` groups the process metadata, forms, preparation,
+validation, and loading methods. `run.go` keeps the saved state, run constructor, run methods,
+and graph in `Run.Build` together. Provider adapters own transport and target policy.
 
 | Field | Purpose |
 | --- | --- |
@@ -134,11 +142,14 @@ It holds the run's shared read lock in normal builds, but skips locking in race 
 Host snapshot and view reads always lock, including in race builds.
 Do not nest `Read` or `Update` callbacks or wait for another step inside them.
 Release-specific packages own target policy and call neutral Azure or GitHub clients for transport.
-The server owns confirmation, its persistence envelope, duplicate-start protection, checkpoints, restart behavior, state APIs, and event streaming.
+`processrun.Manager` owns confirmation, execution sessions, checkpoints, and shutdown.
+`processrun.History` owns saved-view queries, selection, export, and import. The HTTP server
+translates requests and responses and streams the runner's published progress.
 
 `Process.Preflight` returns separate warning and blocking errors.
 A warning is displayed but permits a new release.
-A blocking error prevents preparation and starting, but does not prevent restoring or continuing an existing run.
+A blocking error prevents preparation, starting, and resuming execution. Saved views remain
+readable without running preflight.
 
 Before preparation, the shared lifecycle creates a fresh input value with `InputForm`.
 `releaseinput.Set.Parse` rejects missing or unknown fields and binds valid positive integers directly to typed Go fields.
@@ -154,15 +165,16 @@ go run ./cmd/releaseui serve -demo
 
 Confirmation creates real Azure DevOps test work items, so authenticate `az` before running a demo.
 No builds, workflows, or artifacts are published.
-Each dimension simulates 30 seconds of analysis, then saves the determinant of the scaled identity matrix `(1 + 1/n) I_n`.
+Each dimension simulates between 15 and 30 seconds of analysis, then saves the determinant of the scaled identity matrix `(1 + 1/n) I_n`.
 Its determinant, `(1 + 1/n)^n`, approaches Euler's number `e` as the dimension `n` increases.
 The final step fits a straight line to `n × determinant(n)` against `n` using every dimension and saves its slope as "the number."
 Since `n × determinant(n)` approaches `e × n - e/2`, the slope estimates `e`.
 With only one dimension, the estimate is that dimension's determinant.
 Elapsed-time progress is transient: resuming skips completed dimensions and restarts unfinished ones from zero.
-Rebellious scientists sabotage dimension 1 halfway through each attempt without saving a partial result.
+Rebellious scientists sabotage the third dimension halfway through each attempt without saving a partial result.
 The saved-estimate snapshot uses new process IDs; older determinant-only, prime-result, and work-count snapshots are not compatible.
-See the [demo implementation and API simplification plans](internal/demo/README.md) for the example's structure and proposed API changes.
+See the [demo process](internal/demo/demo.go) and [run](internal/demo/run.go) for the example's
+structure and use of the shared state controls.
 
 ## Go-images release modes
 
@@ -206,13 +218,13 @@ and exposes both supported paths:
   `releaseagent`, `test`, and `go-infra` when confirmed. Publish mode sets it to `false` and can
   create the next patch release. After
   GitHub accepts the dispatch, the server
-  discovers the new run, checkpoints its ID and URL, and polls it to a terminal conclusion. GitHub's workflow dispatch endpoint does not return a run ID, so the UI supplies a random token as the run title and matches that exact title. If a monitoring interval times out, polling continues from the checkpointed run ID. The dashboard reports the final result.
+  discovers the new run, checkpoints its ID and URL, and polls it to a terminal conclusion. GitHub's workflow dispatch endpoint does not return a run ID, so the UI supplies a random token as the run title and matches that exact title. If local monitoring is interrupted, confirmed Resume polls the checkpointed run ID. The dashboard reports the final result.
 
 Both paths require an authenticated `gh` CLI, a reviewed plan, and a separate confirmation click.
 Manual patch releases also require the correlation input and matching run name in the workflow on
 `main`. If that workflow update has not landed, the UI explains the prerequisite and blocks manual
 dispatch without blocking release-on-merge.
-The server hardcodes `microsoft/go-infra`, `main`,
+The Go-infra process hardcodes `microsoft/go-infra`, `main`,
 `release-on-merge`, and the workflow filename; browser input cannot replace any of those targets.
 
 ## Running locally
@@ -231,7 +243,7 @@ DevOps treats tags as case-insensitive and may display the project-canonical cas
 Unconfirmed plans remain in memory and create no work item.
 Tracking items start in **Active**. Saving a release outcome does not close or reopen the item.
 Close tracking items manually in Azure DevOps, completing any project-required resolution fields.
-Successful runs still appear under **Recent history** while their tracking items remain open.
+Successful runs remain under **Ongoing releases** while their tracking items remain open.
 Starting the server does not perform an external action.
 Opening the go-infra page performs read-only preflight checks; a mutation still requires preparing
 the exact request and confirming it.
@@ -246,8 +258,8 @@ rather than editing Description.
 
 The dashboard queries active tagged work items and the ten most recently closed items.
 If an individual work item fails validation or its stored record cannot be decoded, it appears as a
-read-only card. Open work items appear under **Needs attention**; closed items appear under
-**Recent history**. The card links to its tracking record, shows its saved release status when
+read-only card. A known terminal outcome with a closed tracking item appears under **Recent history**;
+other records remain under **Ongoing releases**. The card links to its tracking record, shows its saved release status when
 readable separately from its work-item state, and gives safe next steps.
 Saved release titles and update times identify these entries even when the full run cannot be
 loaded. Tracking item numbers remain in the secondary link rather than serving as release names.
@@ -294,10 +306,10 @@ The page keeps the last reported step progress. It does not independently monito
 external operation. Use a step's **Open external run** link or **Open release run** to inspect the
 provider directly.
 
-Records whose last publication reports an executing runner appear under **Ongoing releases**.
-Open failed, canceled, uncertain, and interrupted unfinished work appears
-under **Needs attention**. Successful work and manually closed terminal outcomes appear under
-**Recent history** without rewriting the execution result. Closed unfinished records remain read-only.
+Records remain under **Ongoing releases** until they have both a terminal outcome and a closed
+tracking item. This includes successful runs with open tracking items and unfinished runs with
+closed tracking items. Closed terminal records appear under **Recent history** without rewriting
+the execution result. Closed unfinished records remain read-only.
 Clicking a card or **Open** opens its published release page. Its Azure DevOps browser link appears
 on the dashboard and release page. **View JSON** explicitly exports the execution checkpoint for
 manual repair and imports edited JSON only when the exported revision is still current. Import
@@ -338,9 +350,7 @@ The tracking-record link remains separate. Subsequent checkpoints also include t
 link in the work-item description.
 
 Azure Pipeline definition metadata and Azure Repos reads use the official Azure DevOps Go SDK.
-The generated SDK's `build.Build` model omits run-level `templateParameters`.
-Custom REST calls are therefore limited to build retrieval and listing, where those parameters are required, and parameterized queueing.
-The generated `Build.Parameters` field can carry the legacy correlation variables, but `QueueBuild` cannot emit the `templateParameters` required for the full queue payload.
+RelUI retains its existing REST transport for build retrieval, listing, and parameterized queueing.
 
 ## Durability and duplicate prevention
 
@@ -353,21 +363,22 @@ Correlation variables bind an Azure run to the release session ID, release mode,
 If the process restarts in the queue-response crash window, it reconciles recent runs before attempting another POST.
 
 Neither startup nor opening a saved record resumes execution automatically. Only a confirmed
-resume runs its steps. Process-owned checkpoints and reconciliation still determine whether a
+resume runs its steps. Process-owned state and provider reconciliation still determine whether a
 step can continue without duplicating an external action.
 
-The Go-images document stores only standalone input and state. `Run.Build` reconstructs the
+The Go-images document binds immutable input to a session ID and execution digest. Workflow state
+is stored alongside it. `Run.Build` reconstructs the
 executable graph without running it. The shared lifecycle writes a separate display snapshot
 alongside the process checkpoint. Execution recovery never uses the display snapshot.
 The release UI stores the document inside the
 process-owned payload and checks the work-item revision on every update. It contains no credentials.
 Go-images and Go-infra payloads and checkpoints each carry process-owned schema version 1.
 
-The server keeps one selected release per configured process. Durable release state lives
-in its Azure DevOps work item. The server creates the work item before calling the target
-service, updates it with an Azure DevOps revision check, and resumes monitoring a known external run
-after explicit restore. If a run cannot be correlated, the restored action becomes `uncertain` and
-refuses a replacement.
+The process-run manager keeps one selected release per configured process. Durable release state lives
+in its Azure DevOps work item. The manager creates the work item before executing workflow
+steps, updates it with an Azure DevOps revision check, and resumes monitoring a known external run
+after confirmed Resume. Go-images reconciles an unfinished queue intent before issuing another
+queue request.
 
 State and progress views remain responsive while state is saved or a release is restored.
 If a new plan is prepared during a restore, the restore returns a conflict rather than replacing
@@ -381,8 +392,9 @@ that plan.
 * Azure CLI tokens are acquired on demand, cached only in memory, and never sent to the browser,
   logged, or persisted.
 * Go-infra uses the locally authenticated `gh` CLI. JSON mutation bodies are sent through stdin, and the GitHub host, repository, ref, label, and workflow are hardcoded server-side.
-* The generic Azure pipeline client is read-only.
-* The dedicated queue client can only POST definition `1023` on `refs/heads/microsoft/main` with a server-derived normal, rollback, or test parameter set.
+* The neutral Azure pipeline adapter provides read and queue transport. The Go-images queue wrapper
+  allows only definition `1023` on `refs/heads/microsoft/main` with a process-derived normal,
+  rollback, or test parameter set.
 * Release work items store non-secret input, state, and immutable intent digests, and no credentials.
 
 See [ADR 0020: Create UI for release management](https://github.com/microsoft/go-lab/blob/main/docs/adr/0020-microsoft-release-ui-for-go.md) for the accepted local-server design.

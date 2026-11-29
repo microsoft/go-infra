@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// Package goimagesworkflow defines the focused standalone go-images release workflow.
 package goimages
 
 import (

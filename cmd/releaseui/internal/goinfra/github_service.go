@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// Package goinfra provides the fixed GitHub mutation boundary for go-infra releases.
 package goinfra
 
 import (
@@ -26,6 +25,12 @@ const (
 	workflowRunName  = "${{ inputs.release-ui-correlation-id || 'Create go-infra patch release' }}"
 )
 
+// WorkflowRun is one allowlisted go-infra patch-release workflow run.
+type WorkflowRun = githubclient.WorkflowRun
+
+// PullRequest contains the immutable metadata used to confirm a release-on-merge plan.
+type PullRequest = githubclient.PullRequest
+
 // Service performs allowlisted GitHub reads and mutations for go-infra.
 type Service struct {
 	client *githubclient.Client
@@ -37,23 +42,6 @@ func NewGitHubService(client *githubclient.Client) (*Service, error) {
 		return nil, errors.New("GitHub client is nil")
 	}
 	return &Service{client: client}, nil
-}
-
-// WorkflowRun is one allowlisted go-infra patch-release workflow run.
-type WorkflowRun = githubclient.WorkflowRun
-
-// PullRequest contains the immutable metadata used to confirm a release-on-merge plan.
-type PullRequest = githubclient.PullRequest
-
-func repositoryTarget() githubclient.Repository {
-	return githubclient.Repository{Owner: Owner, Name: Repository}
-}
-
-func workflowTarget() githubclient.Workflow {
-	return githubclient.Workflow{
-		Repository: repositoryTarget(), File: WorkflowFile, Ref: DefaultRef,
-		CorrelationInput: CorrelationInput,
-	}
 }
 
 // Preflight verifies readiness for manual patch releases on the fixed workflow target.
@@ -158,6 +146,17 @@ func (s *Service) DispatchPatchRelease(ctx context.Context, dryRun bool) (Workfl
 
 func (s *Service) PollWorkflowRun(ctx context.Context, id int64, report func(WorkflowRun) error) (WorkflowRun, error) {
 	return s.client.PollWorkflowRun(ctx, workflowTarget(), id, report)
+}
+
+func repositoryTarget() githubclient.Repository {
+	return githubclient.Repository{Owner: Owner, Name: Repository}
+}
+
+func workflowTarget() githubclient.Workflow {
+	return githubclient.Workflow{
+		Repository: repositoryTarget(), File: WorkflowFile, Ref: DefaultRef,
+		CorrelationInput: CorrelationInput,
+	}
 }
 
 func validateWorkflowContract(data []byte) error {

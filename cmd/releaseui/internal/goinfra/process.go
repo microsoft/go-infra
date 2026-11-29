@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+// Package goinfra implements the Go-infra release processes and their GitHub operations.
 package goinfra
 
 import (
@@ -11,21 +12,9 @@ import (
 	"time"
 
 	"github.com/microsoft/go-infra/releaseui/contract"
-	"github.com/microsoft/go-infra/releaseui/coordinator"
 	"github.com/microsoft/go-infra/releaseui/releaseinput"
 	"github.com/microsoft/go-infra/releaseui/snapshot"
 )
-
-const (
-	goInfraStateSchema = 1
-)
-
-type goInfraSnapshotState struct {
-	SchemaVersion int                 `json:"schemaVersion"`
-	PullRequest   *GoInfraPullRequest `json:"pullRequest,omitempty"`
-	WorkflowRun   *GoInfraWorkflowRun `json:"workflowRun,omitempty"`
-	UpdatedAt     time.Time           `json:"updatedAt"`
-}
 
 type releaseOnMergeInput struct {
 	PullRequest int
@@ -33,19 +22,6 @@ type releaseOnMergeInput struct {
 
 type goInfraProcessGroup struct {
 	github GitHubService
-}
-
-type (
-	goInfraProcessBase    struct{ github GitHubService }
-	releaseOnMergeProcess struct{ goInfraProcessBase }
-	dryRunProcess         struct{ goInfraProcessBase }
-	publishProcess        struct{ goInfraProcessBase }
-)
-
-type goInfraRun struct {
-	github GitHubService
-	input  goInfraPlanInput
-	state  goInfraSnapshotState
 }
 
 // NewProcess creates the microsoft/go-infra release process group.
@@ -69,6 +45,18 @@ func (g *goInfraProcessGroup) Identity() *contract.Identity {
 	}
 }
 
+type goInfraProcessBase struct{ github GitHubService }
+
+func (p goInfraProcessBase) Preflight(ctx context.Context) (warning error, blocking error) {
+	if err := validateGoInfraConfiguration(p.github); err != nil {
+		return nil, err
+	}
+	_, err := p.github.Preflight(ctx)
+	return nil, err
+}
+
+type releaseOnMergeProcess struct{ goInfraProcessBase }
+
 func (p *releaseOnMergeProcess) Definition() contract.ProcessDefinition {
 	return contract.ProcessDefinition{
 		Identity: contract.Identity{
@@ -83,46 +71,6 @@ func (p *releaseOnMergeProcess) Definition() contract.ProcessDefinition {
 			Message: "The existing workflow creates the patch release only after the labeled PR is merged.",
 		},
 	}
-}
-
-func (p *dryRunProcess) Definition() contract.ProcessDefinition {
-	return contract.ProcessDefinition{
-		Identity: contract.Identity{
-			Name:        "Patch release dry run",
-			Description: "Calculate the next v0.0.x version without creating a release.",
-		},
-		ID:               "go-infra-dry-run",
-		InputPreamble:    "Choose a go-infra release process and review its fixed GitHub action.",
-		InputSubmitLabel: "Review GitHub action",
-		Notice: &contract.Notice{
-			Title:   "Dry run does not create a release.",
-			Message: "The fixed patch-release workflow runs on main with dry-run enabled.",
-		},
-	}
-}
-
-func (p *publishProcess) Definition() contract.ProcessDefinition {
-	return contract.ProcessDefinition{
-		Identity: contract.Identity{
-			Name:        "Publish patch release",
-			Description: "Run the workflow on main and create the next patch release.",
-		},
-		ID:               "go-infra-publish",
-		InputPreamble:    "Choose a go-infra release process and review its fixed GitHub action.",
-		InputSubmitLabel: "Review GitHub action",
-		Notice: &contract.Notice{
-			Title:   "Publishing requires confirmation.",
-			Message: "The fixed patch-release workflow runs on main and can create the next release.",
-		},
-	}
-}
-
-func (p goInfraProcessBase) Preflight(ctx context.Context) (warning error, blocking error) {
-	if err := validateGoInfraConfiguration(p.github); err != nil {
-		return nil, err
-	}
-	_, err := p.github.Preflight(ctx)
-	return nil, err
 }
 
 func (p *releaseOnMergeProcess) Preflight(ctx context.Context) (warning error, blocking error) {
@@ -142,9 +90,6 @@ func (p *releaseOnMergeProcess) InputForm(inputs *releaseinput.Set) any {
 	return result
 }
 
-func (p *dryRunProcess) InputForm(*releaseinput.Set) any  { return nil }
-func (p *publishProcess) InputForm(*releaseinput.Set) any { return nil }
-
 func (p *releaseOnMergeProcess) Prepare(
 	ctx context.Context,
 	inputFormResult any,
@@ -158,6 +103,36 @@ func (p *releaseOnMergeProcess) Prepare(
 	})
 }
 
+func (p *releaseOnMergeProcess) Validate(snapshot *contract.StateSnapshot) error {
+	return validateGoInfraSnapshot(snapshot, func(input goInfraPlanInput) bool {
+		return input.Action == goInfraActionReleaseOnMerge
+	})
+}
+
+func (p *releaseOnMergeProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
+	return loadGoInfraRun(p.github, snapshot)
+}
+
+type dryRunProcess struct{ goInfraProcessBase }
+
+func (p *dryRunProcess) Definition() contract.ProcessDefinition {
+	return contract.ProcessDefinition{
+		Identity: contract.Identity{
+			Name:        "Patch release dry run",
+			Description: "Calculate the next v0.0.x version without creating a release.",
+		},
+		ID:               "go-infra-dry-run",
+		InputPreamble:    "Choose a go-infra release process and review its fixed GitHub action.",
+		InputSubmitLabel: "Review GitHub action",
+		Notice: &contract.Notice{
+			Title:   "Dry run does not create a release.",
+			Message: "The fixed patch-release workflow runs on main with dry-run enabled.",
+		},
+	}
+}
+
+func (p *dryRunProcess) InputForm(*releaseinput.Set) any { return nil }
+
 func (p *dryRunProcess) Prepare(ctx context.Context, inputFormResult any) (*contract.StateSnapshot, error) {
 	if inputFormResult != nil {
 		panic("go-infra dry run received an input value")
@@ -167,6 +142,37 @@ func (p *dryRunProcess) Prepare(ctx context.Context, inputFormResult any) (*cont
 	})
 }
 
+func (p *dryRunProcess) Validate(snapshot *contract.StateSnapshot) error {
+	return validateGoInfraSnapshot(snapshot, func(input goInfraPlanInput) bool {
+		return input.Action == goInfraActionManualDispatch &&
+			input.DispatchMode == goInfraDispatchModeDryRun
+	})
+}
+
+func (p *dryRunProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
+	return loadGoInfraRun(p.github, snapshot)
+}
+
+type publishProcess struct{ goInfraProcessBase }
+
+func (p *publishProcess) Definition() contract.ProcessDefinition {
+	return contract.ProcessDefinition{
+		Identity: contract.Identity{
+			Name:        "Publish patch release",
+			Description: "Run the workflow on main and create the next patch release.",
+		},
+		ID:               "go-infra-publish",
+		InputPreamble:    "Choose a go-infra release process and review its fixed GitHub action.",
+		InputSubmitLabel: "Review GitHub action",
+		Notice: &contract.Notice{
+			Title:   "Publishing requires confirmation.",
+			Message: "The fixed patch-release workflow runs on main and can create the next release.",
+		},
+	}
+}
+
+func (p *publishProcess) InputForm(*releaseinput.Set) any { return nil }
+
 func (p *publishProcess) Prepare(ctx context.Context, inputFormResult any) (*contract.StateSnapshot, error) {
 	if inputFormResult != nil {
 		panic("go-infra publish received an input value")
@@ -174,6 +180,17 @@ func (p *publishProcess) Prepare(ctx context.Context, inputFormResult any) (*con
 	return prepareGoInfra(ctx, p.github, goInfraPlanInput{
 		Action: goInfraActionManualDispatch, DispatchMode: goInfraDispatchModePublish,
 	})
+}
+
+func (p *publishProcess) Validate(snapshot *contract.StateSnapshot) error {
+	return validateGoInfraSnapshot(snapshot, func(input goInfraPlanInput) bool {
+		return input.Action == goInfraActionManualDispatch &&
+			input.DispatchMode == goInfraDispatchModePublish
+	})
+}
+
+func (p *publishProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
+	return loadGoInfraRun(p.github, snapshot)
 }
 
 func prepareGoInfra(
@@ -202,274 +219,9 @@ func prepareGoInfra(
 	return snapshot.Encode(normalized, state)
 }
 
-func loadGoInfraRun(
-	github GitHubService,
-	snapshot *contract.StateSnapshot,
-) (contract.Run, error) {
-	input, state, err := decodeGoInfraSnapshot(snapshot)
-	if err != nil {
-		return nil, err
-	}
-	return &goInfraRun{github: github, input: input, state: state}, nil
-}
-
-func validateGoInfraSnapshot(
-	snapshot *contract.StateSnapshot, match func(goInfraPlanInput) bool,
-) error {
-	input, state, err := decodeGoInfraSnapshot(snapshot)
-	if err != nil {
-		return err
-	}
-	if !match(input) {
-		return errors.New("go-infra snapshot belongs to a different process")
-	}
-	return validateGoInfraState(input, state)
-}
-
-func (p *releaseOnMergeProcess) Validate(snapshot *contract.StateSnapshot) error {
-	return validateGoInfraSnapshot(snapshot, func(input goInfraPlanInput) bool {
-		return input.Action == goInfraActionReleaseOnMerge
-	})
-}
-
-func (p *releaseOnMergeProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
-	return loadGoInfraRun(p.github, snapshot)
-}
-
-func (p *dryRunProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
-	return loadGoInfraRun(p.github, snapshot)
-}
-
-func (p *dryRunProcess) Validate(snapshot *contract.StateSnapshot) error {
-	return validateGoInfraSnapshot(snapshot, func(input goInfraPlanInput) bool {
-		return input.Action == goInfraActionManualDispatch &&
-			input.DispatchMode == goInfraDispatchModeDryRun
-	})
-}
-
-func (p *publishProcess) Validate(snapshot *contract.StateSnapshot) error {
-	return validateGoInfraSnapshot(snapshot, func(input goInfraPlanInput) bool {
-		return input.Action == goInfraActionManualDispatch &&
-			input.DispatchMode == goInfraDispatchModePublish
-	})
-}
-
-func (p *publishProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
-	return loadGoInfraRun(p.github, snapshot)
-}
-
-func (r *goInfraRun) TakeSnapshot() (*contract.StateSnapshot, error) {
-	return snapshot.Encode(r.input, r.state)
-}
-
-func (r *goInfraRun) TakeView() *contract.RunView {
-	view := &contract.RunView{
-		Test: goInfraProcessIsTest(r.input), Summary: "Ready",
-		Detail: goInfraProcessName(r.input),
-	}
-	if r.state.WorkflowRun == nil {
-		return view
-	}
-	run := r.state.WorkflowRun
-	view.RunURL = run.URL
-	view.Summary = "GitHub workflow is queued"
-	view.Detail = fmt.Sprintf("Waiting for run %d to start", run.ID)
-	switch run.Status {
-	case "in_progress":
-		view.Summary = "GitHub workflow is running"
-		view.Detail = fmt.Sprintf("Run %d is in progress", run.ID)
-	case "completed":
-		view.Summary = "GitHub workflow completed"
-		view.Detail = fmt.Sprintf("Run %d completed with conclusion %s", run.ID, run.Conclusion)
-	}
-	return view
-}
-
-func (r *goInfraRun) Plan() *contract.Plan {
-	plan := &contract.Plan{Subtitle: "GitHub action · 1 step", ExecutionButtonLabel: "Run GitHub action"}
-	switch r.input.Action {
-	case goInfraActionReleaseOnMerge:
-		plan.ExecutionButtonLabel = "Apply release-on-merge"
-		plan.Facts = []contract.PlanFact{
-			{Label: "Repository", Value: goInfraRepository},
-			{
-				Label: "Pull request", Value: "#" + r.input.PullRequest,
-				Detail: fmt.Sprintf(`<a href="%s" target="_blank" rel="noreferrer">Open pull request</a>`, r.state.PullRequest.URL),
-			},
-			{Label: "Action", Value: "Add release-on-merge label"},
-		}
-	case goInfraActionManualDispatch:
-		plan.Subtitle = "GitHub workflow · 2 steps"
-		plan.Facts = []contract.PlanFact{
-			{Label: "Repository", Value: goInfraRepository},
-			{Label: "Workflow", Value: goInfraWorkflowFile},
-			{Label: "Branch", Value: goInfraDefaultRef},
-			{Label: "Dry run", Value: strconv.FormatBool(r.input.DispatchMode == goInfraDispatchModeDryRun)},
-		}
-		if r.input.DispatchMode == goInfraDispatchModeDryRun {
-			plan.ExecutionButtonLabel = "Run patch release dry run"
-		} else {
-			plan.ExecutionButtonLabel = "Publish patch release"
-		}
-	}
-	return plan
-}
-
-func (r *goInfraRun) Build() ([]*coordinator.Step, error) {
-	if err := validateGoInfraConfiguration(r.github); err != nil {
-		return nil, err
-	}
-	input := r.input
-	state := r.state
-	if input.Action == goInfraActionReleaseOnMerge {
-		action := func(ctx context.Context, _ coordinator.StepControl) error {
-			_, err := r.github.AddReleaseOnMergeLabel(ctx, state.PullRequest.Number, state.PullRequest.HeadSHA)
-			return err
-		}
-		return []*coordinator.Step{goInfraProcessStep(input, action)}, nil
-	}
-	if input.Action != goInfraActionManualDispatch {
-		return nil, fmt.Errorf("unsupported go-infra action %q", input.Action)
-	}
-	dispatch := goInfraProcessStep(input, func(ctx context.Context, ctl coordinator.StepControl) error {
-		var known bool
-		ctl.Read(func() { known = r.state.WorkflowRun != nil })
-		if known {
-			return nil
-		}
-		run, err := r.github.DispatchPatchRelease(ctx, input.DispatchMode == goInfraDispatchModeDryRun)
-		if err != nil {
-			return err
-		}
-		return errors.Join(r.checkpoint(ctl, run), ctx.Err())
-	})
-	monitor := dispatch.Then(
-		"Monitor patch-release workflow",
-		goInfraWorkflowTimeout,
-		func(ctx context.Context, ctl coordinator.StepControl) error {
-			var saved GoInfraWorkflowRun
-			ctl.Read(func() { saved = *r.state.WorkflowRun })
-			if saved.Status == "completed" {
-				if saved.Conclusion == "success" {
-					return nil
-				}
-				err := fmt.Errorf("saved workflow run completed with conclusion %q", saved.Conclusion)
-				if saved.Conclusion == "cancelled" {
-					return errors.Join(coordinator.ErrCanceled, err)
-				}
-				return err
-			}
-			completed, err := r.github.PollWorkflowRun(ctx, saved.ID, func(run GoInfraWorkflowRun) error {
-				if run.ID != saved.ID || run.URL != saved.URL || run.HeadSHA != saved.HeadSHA {
-					return errors.New("workflow read does not match the saved run")
-				}
-				ctl.ReportProgress(coordinator.StepProgress{
-					Summary: "GitHub workflow " + run.Status,
-					Detail:  fmt.Sprintf("Run %d: %s", run.ID, run.Conclusion), RunURL: run.URL,
-				})
-				return errors.Join(r.checkpoint(ctl, run), ctx.Err())
-			})
-			if err != nil && completed.Status == "completed" && completed.Conclusion == "cancelled" {
-				return errors.Join(coordinator.ErrCanceled, err)
-			}
-			return err
-		},
-	)
-	return monitor.TransitiveDependencies()
-}
-
-func (r *goInfraRun) checkpoint(ctl coordinator.StepControl, run GoInfraWorkflowRun) error {
-	if err := validateGoInfraWorkflowRun(&run); err != nil {
-		return err
-	}
-	ctl.Update(func() {
-		r.state.WorkflowRun = &run
-		r.state.UpdatedAt = time.Now().UTC()
-	})
-	return nil
-}
-
-func decodeGoInfraSnapshot(saved *contract.StateSnapshot) (goInfraPlanInput, goInfraSnapshotState, error) {
-	input, state, err := snapshot.Decode[goInfraPlanInput, goInfraSnapshotState](saved)
-	if err != nil {
-		return goInfraPlanInput{}, goInfraSnapshotState{}, fmt.Errorf("decode go-infra snapshot: %w", err)
-	}
-	if state.SchemaVersion != goInfraStateSchema {
-		return goInfraPlanInput{}, goInfraSnapshotState{}, fmt.Errorf("unsupported go-infra state schema %d", state.SchemaVersion)
-	}
-	return input, state, nil
-}
-
-func validateGoInfraState(input goInfraPlanInput, state goInfraSnapshotState) error {
-	normalized, pullRequestNumber, err := normalizeGoInfraPlanInput(input)
-	if err != nil || normalized != input {
-		return errors.New("go-infra process input is invalid")
-	}
-	switch input.Action {
-	case goInfraActionReleaseOnMerge:
-		if state.PullRequest == nil {
-			return errors.New("release-on-merge plan has no pull request")
-		}
-		if err := validateGoInfraPullRequest(*state.PullRequest, pullRequestNumber); err != nil {
-			return err
-		}
-		if state.WorkflowRun != nil {
-			return errors.New("release-on-merge plan contains a workflow run")
-		}
-	case goInfraActionManualDispatch:
-		if state.PullRequest != nil {
-			return errors.New("manual-dispatch plan contains a pull request")
-		}
-		if state.WorkflowRun != nil {
-			if err := validateGoInfraWorkflowRun(state.WorkflowRun); err != nil {
-				return err
-			}
-		}
-	default:
-		return fmt.Errorf("unsupported go-infra action %q", input.Action)
-	}
-	return nil
-}
-
-func validateGoInfraConfiguration(github GitHubService) error {
-	if github == nil {
-		return errors.New("go-infra integration is incomplete")
-	}
-	return nil
-}
-
-func goInfraProcessIsTest(input goInfraPlanInput) bool {
-	return input.Action == goInfraActionManualDispatch && input.DispatchMode == goInfraDispatchModeDryRun
-}
-
-func goInfraProcessName(input goInfraPlanInput) string {
-	if input.Action == goInfraActionReleaseOnMerge {
-		return "Release on merge"
-	}
-	if input.DispatchMode == goInfraDispatchModeDryRun {
-		return "Patch release dry run"
-	}
-	return "Publish patch release"
-}
-
-func goInfraProcessStep(input goInfraPlanInput, action coordinator.StepFunc) *coordinator.Step {
-	name := "Apply release-on-merge label"
-	timeout := goInfraLabelTimeout
-	if input.Action == goInfraActionManualDispatch {
-		timeout = goInfraWorkflowTimeout
-		if input.DispatchMode == goInfraDispatchModeDryRun {
-			name = "Dispatch patch-release dry run"
-		} else {
-			name = "Dispatch patch release"
-		}
-	}
-	return coordinator.NewRootStep(name, timeout, action)
-}
-
 var (
 	_ contract.ProcessGroup = (*goInfraProcessGroup)(nil)
 	_ contract.Process      = (*releaseOnMergeProcess)(nil)
 	_ contract.Process      = (*dryRunProcess)(nil)
 	_ contract.Process      = (*publishProcess)(nil)
-	_ contract.Run          = (*goInfraRun)(nil)
 )
