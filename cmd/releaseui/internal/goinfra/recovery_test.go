@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/microsoft/go-infra/releaseui/coordinator"
+	"github.com/microsoft/go-infra/releaseui/snapshot"
 )
 
 func TestLoadResumesKnownWorkflowRunWithoutDispatchingAgain(t *testing.T) {
@@ -19,20 +20,20 @@ func TestLoadResumesKnownWorkflowRunWithoutDispatchingAgain(t *testing.T) {
 		},
 	}
 	process := NewProcess(github.integration()).Processes()[1]
-	snapshot, err := process.Prepare(context.Background(), nil)
+	saved, err := process.Prepare(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, state, err := decodeGoInfraSnapshot(snapshot)
+	input, state, err := decodeGoInfraSnapshot(saved)
 	if err != nil {
 		t.Fatal(err)
 	}
 	state.WorkflowRun = &queued
-	snapshot, err = encodeGoInfraSnapshot(input, state)
+	saved, err = snapshot.Encode(input, state)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := process.Load(snapshot)
+	run, err := process.Load(saved)
 	if err != nil {
 		t.Fatal(err)
 	}

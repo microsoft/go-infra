@@ -43,6 +43,18 @@ func TestGoImagesProcessRejectsUnsupportedSchemas(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsNullInput(t *testing.T) {
+	process := NewProcess(fakeProcessService{}).Processes()[0]
+	saved, err := process.Prepare(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.Input = json.RawMessage(`null`)
+	if _, err := process.Load(saved); err == nil {
+		t.Fatal("null input produced an executable run")
+	}
+}
+
 func TestDocumentRejectsInvalidState(t *testing.T) {
 	for _, test := range []struct {
 		name   string

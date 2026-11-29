@@ -92,6 +92,8 @@ Releaseui matches the pointer against the fields registered in `releaseinput.Set
 A nil or unmatched pointer displays the message at the form level.
 The error still matches `releaseinput.ErrInvalidInput` through `errors.Is`, and field matching works through wrapped errors.
 `Process.Load` decodes the validated snapshot and constructs a `Run`; it does not need to repeat validation.
+Go-images and Go-infra use `snapshot.Encode` and `snapshot.Decode` for JSON copies and strict
+decoding. Their process-specific schema, identity, and provider-result checks remain separate.
 `Run.TakeSnapshot` returns an independent durable state copy and an error if capture or encoding fails.
 `Run.TakeView` reports current display state, `Run.Plan` provides confirmation content, and `Run.Build` constructs the executable graph.
 The shared host names new tracking items from the registered process-group and process names.
@@ -121,7 +123,7 @@ The host starts the checkpoint writer only after validating the execution graph 
 initial record. Failed starts release the local session through one cleanup path.
 `Run.Build` takes no arguments.
 Execution contexts are supplied to step functions when they run.
-Process implementations do not need their own locks for state changed through `Update`.
+Go-images and Go-infra use the shared state controls rather than process-owned locks.
 The Go-images steps are defined directly in `Run.Build` and update the run's workflow state
 through `ctl.Update`. The host captures that state, so no workflow checkpoint callback or
 copy-back helper is needed.

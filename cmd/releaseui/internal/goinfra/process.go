@@ -4,19 +4,16 @@
 package goinfra
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/microsoft/go-infra/releaseui/contract"
 	"github.com/microsoft/go-infra/releaseui/coordinator"
 	"github.com/microsoft/go-infra/releaseui/releaseinput"
+	"github.com/microsoft/go-infra/releaseui/snapshot"
 )
 
 const (
@@ -46,7 +43,6 @@ type (
 )
 
 type goInfraRun struct {
-	mu     sync.RWMutex
 	github GitHubService
 	input  goInfraPlanInput
 	state  goInfraSnapshotState
@@ -203,7 +199,7 @@ func prepareGoInfra(
 		}
 		state.PullRequest = &pullRequest
 	}
-	return encodeGoInfraSnapshot(normalized, state)
+	return snapshot.Encode(normalized, state)
 }
 
 func loadGoInfraRun(
@@ -263,14 +259,10 @@ func (p *publishProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, e
 }
 
 func (r *goInfraRun) TakeSnapshot() (*contract.StateSnapshot, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return encodeGoInfraSnapshot(r.input, r.state)
+	return snapshot.Encode(r.input, r.state)
 }
 
 func (r *goInfraRun) TakeView() *contract.RunView {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
 	view := &contract.RunView{
 		Test: goInfraProcessIsTest(r.input), Summary: "Ready",
 		Detail: goInfraProcessName(r.input),
@@ -294,8 +286,6 @@ func (r *goInfraRun) TakeView() *contract.RunView {
 }
 
 func (r *goInfraRun) Plan() *contract.Plan {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
 	plan := &contract.Plan{Subtitle: "GitHub action · 1 step", ExecutionButtonLabel: "Run GitHub action"}
 	switch r.input.Action {
 	case goInfraActionReleaseOnMerge:
@@ -329,10 +319,8 @@ func (r *goInfraRun) Build() ([]*coordinator.Step, error) {
 	if err := validateGoInfraConfiguration(r.github); err != nil {
 		return nil, err
 	}
-	r.mu.RLock()
 	input := r.input
 	state := r.state
-	r.mu.RUnlock()
 	if input.Action == goInfraActionReleaseOnMerge {
 		action := func(ctx context.Context, _ coordinator.StepControl) error {
 			_, err := r.github.AddReleaseOnMergeLabel(ctx, state.PullRequest.Number, state.PullRequest.HeadSHA)
@@ -344,9 +332,8 @@ func (r *goInfraRun) Build() ([]*coordinator.Step, error) {
 		return nil, fmt.Errorf("unsupported go-infra action %q", input.Action)
 	}
 	dispatch := goInfraProcessStep(input, func(ctx context.Context, ctl coordinator.StepControl) error {
-		r.mu.RLock()
-		known := r.state.WorkflowRun != nil
-		r.mu.RUnlock()
+		var known bool
+		ctl.Read(func() { known = r.state.WorkflowRun != nil })
 		if known {
 			return nil
 		}
@@ -360,9 +347,8 @@ func (r *goInfraRun) Build() ([]*coordinator.Step, error) {
 		"Monitor patch-release workflow",
 		goInfraWorkflowTimeout,
 		func(ctx context.Context, ctl coordinator.StepControl) error {
-			r.mu.RLock()
-			saved := *r.state.WorkflowRun
-			r.mu.RUnlock()
+			var saved GoInfraWorkflowRun
+			ctl.Read(func() { saved = *r.state.WorkflowRun })
 			if saved.Status == "completed" {
 				if saved.Conclusion == "success" {
 					return nil
@@ -397,37 +383,16 @@ func (r *goInfraRun) checkpoint(ctl coordinator.StepControl, run GoInfraWorkflow
 		return err
 	}
 	ctl.Update(func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
 		r.state.WorkflowRun = &run
 		r.state.UpdatedAt = time.Now().UTC()
 	})
 	return nil
 }
 
-func encodeGoInfraSnapshot(input goInfraPlanInput, state goInfraSnapshotState) (*contract.StateSnapshot, error) {
-	inputJSON, err := json.Marshal(input)
+func decodeGoInfraSnapshot(saved *contract.StateSnapshot) (goInfraPlanInput, goInfraSnapshotState, error) {
+	input, state, err := snapshot.Decode[goInfraPlanInput, goInfraSnapshotState](saved)
 	if err != nil {
-		return nil, fmt.Errorf("encode go-infra input: %w", err)
-	}
-	stateJSON, err := json.Marshal(state)
-	if err != nil {
-		return nil, fmt.Errorf("encode go-infra state: %w", err)
-	}
-	return &contract.StateSnapshot{Input: inputJSON, State: stateJSON}, nil
-}
-
-func decodeGoInfraSnapshot(snapshot *contract.StateSnapshot) (goInfraPlanInput, goInfraSnapshotState, error) {
-	if snapshot == nil {
-		return goInfraPlanInput{}, goInfraSnapshotState{}, errors.New("go-infra snapshot is nil")
-	}
-	input, err := decodeStrictJSON[goInfraPlanInput](snapshot.Input)
-	if err != nil {
-		return goInfraPlanInput{}, goInfraSnapshotState{}, fmt.Errorf("decode go-infra input: %w", err)
-	}
-	state, err := decodeStrictJSON[goInfraSnapshotState](snapshot.State)
-	if err != nil {
-		return goInfraPlanInput{}, goInfraSnapshotState{}, fmt.Errorf("decode go-infra state: %w", err)
+		return goInfraPlanInput{}, goInfraSnapshotState{}, fmt.Errorf("decode go-infra snapshot: %w", err)
 	}
 	if state.SchemaVersion != goInfraStateSchema {
 		return goInfraPlanInput{}, goInfraSnapshotState{}, fmt.Errorf("unsupported go-infra state schema %d", state.SchemaVersion)
@@ -499,19 +464,6 @@ func goInfraProcessStep(input goInfraPlanInput, action coordinator.StepFunc) *co
 		}
 	}
 	return coordinator.NewRootStep(name, timeout, action)
-}
-
-func decodeStrictJSON[T any](data json.RawMessage) (T, error) {
-	var value T
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&value); err != nil {
-		return value, fmt.Errorf("decode process data: %w", err)
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return value, errors.New("process data must contain exactly one JSON value")
-	}
-	return value, nil
 }
 
 var (

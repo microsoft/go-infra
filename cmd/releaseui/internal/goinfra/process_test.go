@@ -15,6 +15,7 @@ import (
 	"github.com/microsoft/go-infra/releaseui/contract"
 	"github.com/microsoft/go-infra/releaseui/coordinator"
 	"github.com/microsoft/go-infra/releaseui/releaseinput"
+	"github.com/microsoft/go-infra/releaseui/snapshot"
 )
 
 const testGoInfraHeadSHA = "0123456789abcdef0123456789abcdef01234567"
@@ -241,21 +242,21 @@ func TestReleaseOnMergeProcess(t *testing.T) {
 func TestDryRunGraphConstructionDoesNotContactGitHub(t *testing.T) {
 	github := &fakeGoInfraGitHub{workflowRun: testGoInfraWorkflowRun("completed", "cancelled")}
 	process := NewProcess(github.integration()).Processes()[1]
-	snapshot, err := process.Prepare(context.Background(), nil)
+	savedSnapshot, err := process.Prepare(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, state, err := decodeGoInfraSnapshot(snapshot)
+	input, state, err := decodeGoInfraSnapshot(savedSnapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	saved := testGoInfraWorkflowRun("queued", "")
 	state.WorkflowRun = &saved
-	snapshot, err = encodeGoInfraSnapshot(input, state)
+	savedSnapshot, err = snapshot.Encode(input, state)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := process.Load(snapshot)
+	run, err := process.Load(savedSnapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,20 +295,20 @@ func TestKnownWorkflowMonitorPreservesTerminalProviderConclusions(t *testing.T) 
 				workflowUpdates: []GoInfraWorkflowRun{testGoInfraWorkflowRun("completed", conclusion)},
 			}
 			process := NewProcess(github.integration()).Processes()[1]
-			snapshot, err := process.Prepare(context.Background(), nil)
+			savedSnapshot, err := process.Prepare(context.Background(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			input, state, err := decodeGoInfraSnapshot(snapshot)
+			input, state, err := decodeGoInfraSnapshot(savedSnapshot)
 			if err != nil {
 				t.Fatal(err)
 			}
 			state.WorkflowRun = &saved
-			snapshot, err = encodeGoInfraSnapshot(input, state)
+			savedSnapshot, err = snapshot.Encode(input, state)
 			if err != nil {
 				t.Fatal(err)
 			}
-			run, err := process.Load(snapshot)
+			run, err := process.Load(savedSnapshot)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -394,6 +395,9 @@ func TestDryRunCheckpointsWorkflowState(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			if err := process.Validate(saved); err != nil {
+				return err
+			}
 			if _, err := process.Load(saved); err != nil {
 				t.Errorf("load checkpoint: %v", err)
 			}
@@ -427,4 +431,16 @@ func TestDryRunCheckpointsWorkflowState(t *testing.T) {
 			t.Fatalf("shared monitor calls = %#v", stats)
 		}
 	})
+}
+
+func TestLoadRejectsNullInput(t *testing.T) {
+	process := NewProcess(new(fakeGoInfraGitHub)).Processes()[1]
+	saved, err := process.Prepare(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.Input = json.RawMessage(`null`)
+	if _, err := process.Load(saved); err == nil {
+		t.Fatal("null input produced an executable run")
+	}
 }
