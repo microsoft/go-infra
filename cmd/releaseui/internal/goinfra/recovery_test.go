@@ -15,7 +15,7 @@ func TestLoadResumesKnownWorkflowRunWithoutDispatchingAgain(t *testing.T) {
 	queued := testGoInfraWorkflowRun("queued", "")
 	github := &fakeGoInfraGitHub{
 		workflowRun: queued,
-		workflowUpdates: []GoInfraWorkflowRun{
+		workflowUpdates: []WorkflowRun{
 			testGoInfraWorkflowRun("completed", "success"),
 		},
 	}

@@ -1,29 +1,22 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+// Package goimages implements the Go-images release processes and their external operations.
 package goimages
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/microsoft/go-infra/releaseui/contract"
-	"github.com/microsoft/go-infra/releaseui/coordinator"
 	"github.com/microsoft/go-infra/releaseui/releaseinput"
 	"github.com/microsoft/go-infra/releaseui/snapshot"
 )
 
-const (
-	goImagesPipelineName    = "microsoft-go-images (official)"
-	goImagesPipelineOrg     = "dnceng"
-	goImagesPipelineProject = "internal"
-	goImagesStateSchema     = 1
-)
+const goImagesPipelineName = "microsoft-go-images (official)"
 
 // PlanInput is the browser-controlled input for a go-images release.
 type PlanInput struct {
@@ -65,31 +58,6 @@ type goImagesProcessGroup struct {
 	service ProcessService
 }
 
-type goImagesProcessBase struct {
-	service ProcessService
-}
-
-type goImagesSnapshotState struct {
-	SchemaVersion  int             `json:"schemaVersion"`
-	Document       Document        `json:"document"`
-	Source         Source          `json:"source"`
-	RollbackSource *RollbackSource `json:"rollbackSource,omitempty"`
-	Workflow       State           `json:"workflow"`
-	UpdatedAt      time.Time       `json:"updatedAt"`
-}
-
-type goImagesRun struct {
-	service ProcessService
-	input   PlanInput
-	state   goImagesSnapshotState
-}
-
-type (
-	normalProcess   struct{ goImagesProcessBase }
-	rollbackProcess struct{ goImagesProcessBase }
-	testProcess     struct{ goImagesProcessBase }
-)
-
 // NewProcess creates the Go-images release process group.
 func NewProcess(service ProcessService) contract.ProcessGroup {
 	return &goImagesProcessGroup{service: service}
@@ -111,6 +79,20 @@ func (g *goImagesProcessGroup) Identity() *contract.Identity {
 	}
 }
 
+type goImagesProcessBase struct {
+	service ProcessService
+}
+
+func (p goImagesProcessBase) Preflight(ctx context.Context) (warning error, blocking error) {
+	if err := validateGoImagesConfiguration(p.service); err != nil {
+		return nil, err
+	}
+	_, err := p.service.Preflight(ctx)
+	return nil, err
+}
+
+type normalProcess struct{ goImagesProcessBase }
+
 func (p *normalProcess) Definition() contract.ProcessDefinition {
 	return contract.ProcessDefinition{
 		Identity: contract.Identity{
@@ -126,6 +108,25 @@ func (p *normalProcess) Definition() contract.ProcessDefinition {
 		},
 	}
 }
+
+func (p *normalProcess) InputForm(*releaseinput.Set) any { return nil }
+
+func (p *normalProcess) Prepare(ctx context.Context, inputFormResult any) (*contract.StateSnapshot, error) {
+	if inputFormResult != nil {
+		panic("go-images release without inputs received an input value")
+	}
+	return prepareGoImages(ctx, p.service, PlanInput{Mode: ModeNormal})
+}
+
+func (p *normalProcess) Validate(snapshot *contract.StateSnapshot) error {
+	return validateGoImagesSnapshot(ModeNormal, snapshot)
+}
+
+func (p *normalProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
+	return loadGoImagesRun(p.service, snapshot)
+}
+
+type rollbackProcess struct{ goImagesProcessBase }
 
 func (p *rollbackProcess) Definition() contract.ProcessDefinition {
 	return contract.ProcessDefinition{
@@ -143,6 +144,35 @@ func (p *rollbackProcess) Definition() contract.ProcessDefinition {
 	}
 }
 
+func (p *rollbackProcess) InputForm(inputs *releaseinput.Set) any {
+	result := new(rollbackInput)
+	inputs.PositiveIntVar(&result.SourceBuildID, releaseinput.FieldOptions{
+		Label: "Source build ID", Placeholder: "3034159",
+		Description: "The server verifies that this is a successful pipeline 1023 run which produced its own artifacts.",
+	})
+	return result
+}
+
+func (p *rollbackProcess) Prepare(ctx context.Context, inputFormResult any) (*contract.StateSnapshot, error) {
+	input, ok := inputFormResult.(*rollbackInput)
+	if !ok || input == nil {
+		panic("go-images rollback received an unexpected input type")
+	}
+	return prepareGoImages(ctx, p.service, PlanInput{
+		Mode: ModeRollback, SourceBuildID: strconv.Itoa(input.SourceBuildID),
+	})
+}
+
+func (p *rollbackProcess) Validate(snapshot *contract.StateSnapshot) error {
+	return validateGoImagesSnapshot(ModeRollback, snapshot)
+}
+
+func (p *rollbackProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
+	return loadGoImagesRun(p.service, snapshot)
+}
+
+type testProcess struct{ goImagesProcessBase }
+
 func (p *testProcess) Definition() contract.ProcessDefinition {
 	return contract.ProcessDefinition{
 		Identity: contract.Identity{
@@ -159,32 +189,7 @@ func (p *testProcess) Definition() contract.ProcessDefinition {
 	}
 }
 
-func (p goImagesProcessBase) Preflight(ctx context.Context) (warning error, blocking error) {
-	if err := validateGoImagesConfiguration(p.service); err != nil {
-		return nil, err
-	}
-	_, err := p.service.Preflight(ctx)
-	return nil, err
-}
-
-func (p *normalProcess) InputForm(*releaseinput.Set) any { return nil }
-func (p *testProcess) InputForm(*releaseinput.Set) any   { return nil }
-
-func (p *rollbackProcess) InputForm(inputs *releaseinput.Set) any {
-	result := new(rollbackInput)
-	inputs.PositiveIntVar(&result.SourceBuildID, releaseinput.FieldOptions{
-		Label: "Source build ID", Placeholder: "3034159",
-		Description: "The server verifies that this is a successful pipeline 1023 run which produced its own artifacts.",
-	})
-	return result
-}
-
-func (p *normalProcess) Prepare(ctx context.Context, inputFormResult any) (*contract.StateSnapshot, error) {
-	if inputFormResult != nil {
-		panic("go-images release without inputs received an input value")
-	}
-	return prepareGoImages(ctx, p.service, PlanInput{Mode: ModeNormal})
-}
+func (p *testProcess) InputForm(*releaseinput.Set) any { return nil }
 
 func (p *testProcess) Prepare(ctx context.Context, inputFormResult any) (*contract.StateSnapshot, error) {
 	if inputFormResult != nil {
@@ -193,14 +198,12 @@ func (p *testProcess) Prepare(ctx context.Context, inputFormResult any) (*contra
 	return prepareGoImages(ctx, p.service, PlanInput{Mode: ModeTest})
 }
 
-func (p *rollbackProcess) Prepare(ctx context.Context, inputFormResult any) (*contract.StateSnapshot, error) {
-	input, ok := inputFormResult.(*rollbackInput)
-	if !ok || input == nil {
-		panic("go-images rollback received an unexpected input type")
-	}
-	return prepareGoImages(ctx, p.service, PlanInput{
-		Mode: ModeRollback, SourceBuildID: strconv.Itoa(input.SourceBuildID),
-	})
+func (p *testProcess) Validate(snapshot *contract.StateSnapshot) error {
+	return validateGoImagesSnapshot(ModeTest, snapshot)
+}
+
+func (p *testProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
+	return loadGoImagesRun(p.service, snapshot)
 }
 
 func prepareGoImages(
@@ -267,272 +270,9 @@ func prepareGoImages(
 	return snapshot.Encode(normalized, state)
 }
 
-func loadGoImagesRun(
-	service ProcessService,
-	snapshot *contract.StateSnapshot,
-) (contract.Run, error) {
-	input, state, err := decodeGoImagesSnapshot(snapshot)
-	if err != nil {
-		return nil, err
-	}
-	return &goImagesRun{service: service, input: input, state: state}, nil
-}
-
-func validateGoImagesSnapshot(
-	mode Mode, snapshot *contract.StateSnapshot,
-) error {
-	input, state, err := decodeGoImagesSnapshot(snapshot)
-	if err != nil {
-		return err
-	}
-	if input.Mode != mode {
-		return errors.New("go-images snapshot belongs to a different process")
-	}
-	return validateGoImagesState(input, state)
-}
-
-func (p *normalProcess) Validate(snapshot *contract.StateSnapshot) error {
-	return validateGoImagesSnapshot(ModeNormal, snapshot)
-}
-
-func (p *normalProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
-	return loadGoImagesRun(p.service, snapshot)
-}
-
-func (p *rollbackProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
-	return loadGoImagesRun(p.service, snapshot)
-}
-
-func (p *rollbackProcess) Validate(snapshot *contract.StateSnapshot) error {
-	return validateGoImagesSnapshot(ModeRollback, snapshot)
-}
-
-func (p *testProcess) Validate(snapshot *contract.StateSnapshot) error {
-	return validateGoImagesSnapshot(ModeTest, snapshot)
-}
-
-func (p *testProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, error) {
-	return loadGoImagesRun(p.service, snapshot)
-}
-
-func (r *goImagesRun) TakeSnapshot() (*contract.StateSnapshot, error) {
-	return snapshot.Encode(r.input, r.state)
-}
-
-func (r *goImagesRun) TakeView() *contract.RunView {
-	view := &contract.RunView{
-		Test: r.input.Mode == ModeTest, Summary: "Ready",
-		Detail: modeName(r.input.Mode),
-	}
-	if r.state.Workflow.BuildID != "" {
-		view.Summary = "Azure DevOps pipeline is running"
-		view.Detail = "Build " + r.state.Workflow.BuildID
-		view.RunURL = pipelineRunURL(r.state.Workflow.BuildID)
-	}
-	if r.state.Workflow.Complete {
-		view.Summary = "Azure DevOps pipeline completed"
-		view.Detail = "Build " + r.state.Workflow.BuildID + " finished with result " + r.state.Workflow.Result
-	}
-	return view
-}
-
-func (r *goImagesRun) Plan() *contract.Plan {
-	parameters, err := PipelineParameters(r.input.Mode, r.input.SourceBuildID)
-	if err != nil {
-		panic(err)
-	}
-	return goImagesPlan(r.input, r.state.Source, r.state.RollbackSource, parameters)
-}
-
-func (r *goImagesRun) Build() ([]*coordinator.Step, error) {
-	if err := validateGoImagesConfiguration(r.service); err != nil {
-		return nil, err
-	}
-	input, state := &r.state.Document.Input, &r.state.Workflow
-	if !sourceCommitPattern.MatchString(input.SourceVersion) {
-		return nil, fmt.Errorf("invalid go-images source commit %q", input.SourceVersion)
-	}
-	parameters, err := PipelineParameters(input.Mode, input.SourceBuildID)
-	if err != nil {
-		return nil, err
-	}
-	if err := ValidateState(input, state); err != nil {
-		return nil, err
-	}
-	service, err := r.service.NewRunService(goImagesRunRequest(r.state))
-	if err != nil {
-		return nil, fmt.Errorf("create go-images execution service: %w", err)
-	}
-
-	verifyMirror := coordinator.NewRootStep(
-		"Verify go-images commit is mirrored internally",
-		internalMirrorTimeout,
-		func(ctx context.Context, ctl coordinator.StepControl) error {
-			var verified bool
-			ctl.Read(func() { verified = state.VerifiedMirroredCommit == input.SourceVersion })
-			if verified {
-				return nil
-			}
-			if err := service.PollMirror(ctx, ctl, input.SourceVersion); err != nil {
-				return err
-			}
-			ctl.Update(func() {
-				state.VerifiedMirroredCommit = input.SourceVersion
-				r.state.UpdatedAt = time.Now().UTC()
-			})
-			return ctx.Err()
-		},
-	)
-	queue := verifyMirror.Then(
-		"🚀 Queue go-images release",
-		shortTimeout,
-		func(ctx context.Context, ctl coordinator.StepControl) error {
-			var saved State
-			ctl.Read(func() { saved = *state })
-			if saved.BuildID != "" {
-				return nil
-			}
-			if !saved.QueueAttempted {
-				ctl.Update(func() {
-					state.QueueAttempted = true
-					r.state.UpdatedAt = time.Now().UTC()
-				})
-			}
-			if err := ctl.EnsurePersisted(); err != nil {
-				return err
-			}
-			buildID, err := service.QueuePipeline(ctx, parameters)
-			if err != nil {
-				return err
-			}
-			ctl.Update(func() {
-				state.BuildID = buildID
-				r.state.UpdatedAt = time.Now().UTC()
-			})
-			return ctx.Err()
-		},
-	)
-	wait := queue.Then(
-		"⌚ Wait for go-images release",
-		officialPipelineTimeout,
-		func(ctx context.Context, ctl coordinator.StepControl) error {
-			var saved State
-			ctl.Read(func() { saved = *state })
-			if saved.Complete {
-				if saved.Result == "succeeded" {
-					return nil
-				}
-				return &PipelineResultError{Result: saved.Result, Err: fmt.Errorf("saved pipeline result: %s", saved.Result)}
-			}
-			err := service.PollPipeline(ctx, ctl, saved.BuildID)
-			result := "succeeded"
-			if err != nil {
-				var terminal *PipelineResultError
-				if !errors.As(err, &terminal) {
-					return err
-				}
-				result = terminal.Result
-			}
-			ctl.Update(func() {
-				state.Complete = true
-				state.Result = result
-				r.state.UpdatedAt = time.Now().UTC()
-			})
-			return errors.Join(err, ctx.Err())
-		},
-	)
-	return wait.TransitiveDependencies()
-}
-
-func goImagesRunRequest(state goImagesSnapshotState) RunRequest {
-	input := state.Document.Input
-	return RunRequest{
-		Mode: input.Mode, SessionID: state.Document.ID, ExecutionDigest: state.Document.ExecutionDigest,
-		Versions: append([]string(nil), input.Versions...), SourceBuildID: input.SourceBuildID,
-		SourceVersion: state.Source.Commit, PreviousQueueAttempt: state.Workflow.QueueAttempted,
-	}
-}
-
-func pipelineRunURL(buildID string) string {
-	return fmt.Sprintf("https://dev.azure.com/%s/%s/_build/results?buildId=%s",
-		goImagesPipelineOrg, goImagesPipelineProject, buildID)
-}
-
-func decodeGoImagesSnapshot(saved *contract.StateSnapshot) (PlanInput, goImagesSnapshotState, error) {
-	input, state, err := snapshot.Decode[PlanInput, goImagesSnapshotState](saved)
-	if err != nil {
-		return PlanInput{}, goImagesSnapshotState{}, fmt.Errorf("decode go-images snapshot: %w", err)
-	}
-	if state.SchemaVersion != goImagesStateSchema {
-		return PlanInput{}, goImagesSnapshotState{}, fmt.Errorf("unsupported go-images state schema %d", state.SchemaVersion)
-	}
-	return input, state, nil
-}
-
-func validateGoImagesState(input PlanInput, state goImagesSnapshotState) error {
-	normalized, err := normalizePlanInput(input)
-	if err != nil || normalized != input {
-		return errors.New("go-images process input is invalid")
-	}
-	if err := state.Document.Validate(); err != nil {
-		return fmt.Errorf("validate go-images document: %w", err)
-	}
-	if err := validateCurrentSource(state.Source); err != nil {
-		return err
-	}
-	if input.Mode != state.Document.Input.Mode || input.SourceBuildID != state.Document.Input.SourceBuildID {
-		return errors.New("go-images input does not match its document")
-	}
-	if err := validateGoImagesRollbackState(input, state); err != nil {
-		return err
-	}
-	if err := ValidateState(&state.Document.Input, &state.Workflow); err != nil {
-		return fmt.Errorf("validate go-images workflow state: %w", err)
-	}
-	return nil
-}
-
-func validateGoImagesRollbackState(input PlanInput, state goImagesSnapshotState) error {
-	if input.Mode != ModeRollback {
-		if state.RollbackSource != nil {
-			return errors.New("non-rollback go-images process has a rollback source")
-		}
-		return nil
-	}
-	buildID, _ := strconv.Atoi(input.SourceBuildID)
-	if state.RollbackSource == nil || state.RollbackSource.BuildID != buildID ||
-		!strings.HasPrefix(state.RollbackSource.URL, "https://") ||
-		!reflect.DeepEqual(state.RollbackSource.Versions, state.Document.Input.Versions) {
-
-		return errors.New("go-images rollback source does not match its document")
-	}
-	return nil
-}
-
-func validateGoImagesConfiguration(service ProcessService) error {
-	if service == nil {
-		return errors.New("go-images service is unavailable")
-	}
-	return nil
-}
-
-func modeName(mode Mode) string {
-	switch mode {
-	case ModeNormal:
-		return "Normal release"
-	case ModeRollback:
-		return "Rollback / republish"
-	case ModeTest:
-		return "Test release"
-	default:
-		return string(mode)
-	}
-}
-
 var (
 	_ contract.ProcessGroup = (*goImagesProcessGroup)(nil)
 	_ contract.Process      = (*normalProcess)(nil)
 	_ contract.Process      = (*rollbackProcess)(nil)
 	_ contract.Process      = (*testProcess)(nil)
-	_ contract.Run          = (*goImagesRun)(nil)
 )

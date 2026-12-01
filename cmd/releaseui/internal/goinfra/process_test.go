@@ -28,9 +28,9 @@ type fakeGoInfraGitHub struct {
 	labelCalls                 int
 	dispatches                 []bool
 	runReads                   int
-	workflowRun                GoInfraWorkflowRun
-	workflowUpdates            []GoInfraWorkflowRun
-	pullRequest                GoInfraPullRequest
+	workflowRun                WorkflowRun
+	workflowUpdates            []WorkflowRun
+	pullRequest                PullRequest
 	preflightErr               error
 	releaseOnMergePreflightErr error
 	labelErr                   error
@@ -64,12 +64,12 @@ func (f *fakeGoInfraGitHub) PreflightReleaseOnMerge(context.Context) (string, er
 	return "verified fake release-on-merge integration", f.releaseOnMergePreflightErr
 }
 
-func (f *fakeGoInfraGitHub) GetPullRequest(_ context.Context, number int) (GoInfraPullRequest, error) {
+func (f *fakeGoInfraGitHub) GetPullRequest(_ context.Context, number int) (PullRequest, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.getPRCalls++
 	if number != f.pullRequest.Number {
-		return GoInfraPullRequest{}, errors.New("unexpected pull request")
+		return PullRequest{}, errors.New("unexpected pull request")
 	}
 	return f.pullRequest, nil
 }
@@ -78,22 +78,22 @@ func (f *fakeGoInfraGitHub) AddReleaseOnMergeLabel(
 	_ context.Context,
 	number int,
 	expectedHeadSHA string,
-) (GoInfraPullRequest, error) {
+) (PullRequest, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.labelCalls++
 	if number != f.pullRequest.Number || expectedHeadSHA != f.pullRequest.HeadSHA {
-		return GoInfraPullRequest{}, errors.New("reviewed pull request changed")
+		return PullRequest{}, errors.New("reviewed pull request changed")
 	}
 	return f.pullRequest, f.labelErr
 }
 
-func (f *fakeGoInfraGitHub) DispatchPatchRelease(_ context.Context, dryRun bool) (GoInfraWorkflowRun, error) {
+func (f *fakeGoInfraGitHub) DispatchPatchRelease(_ context.Context, dryRun bool) (WorkflowRun, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dispatches = append(f.dispatches, dryRun)
 	if f.dispatchErr != nil {
-		return GoInfraWorkflowRun{}, f.dispatchErr
+		return WorkflowRun{}, f.dispatchErr
 	}
 	if f.workflowRun.ID == 0 {
 		f.workflowRun = testGoInfraWorkflowRun("queued", "")
@@ -101,15 +101,15 @@ func (f *fakeGoInfraGitHub) DispatchPatchRelease(_ context.Context, dryRun bool)
 	return f.workflowRun, nil
 }
 
-func (f *fakeGoInfraGitHub) GetWorkflowRun(_ context.Context, id int64) (GoInfraWorkflowRun, error) {
+func (f *fakeGoInfraGitHub) GetWorkflowRun(_ context.Context, id int64) (WorkflowRun, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runReads++
 	if f.workflowRun.ID != id {
-		return GoInfraWorkflowRun{}, errors.New("unexpected workflow run")
+		return WorkflowRun{}, errors.New("unexpected workflow run")
 	}
 	if f.readErr != nil {
-		return GoInfraWorkflowRun{}, f.readErr
+		return WorkflowRun{}, f.readErr
 	}
 	if len(f.workflowUpdates) != 0 {
 		run := f.workflowUpdates[0]
@@ -123,8 +123,8 @@ func (f *fakeGoInfraGitHub) GetWorkflowRun(_ context.Context, id int64) (GoInfra
 }
 
 func (f *fakeGoInfraGitHub) PollWorkflowRun(
-	ctx context.Context, id int64, report func(GoInfraWorkflowRun) error,
-) (GoInfraWorkflowRun, error) {
+	ctx context.Context, id int64, report func(WorkflowRun) error,
+) (WorkflowRun, error) {
 	for {
 		run, err := f.GetWorkflowRun(ctx, id)
 		if err != nil {
@@ -153,17 +153,17 @@ func (f *fakeGoInfraGitHub) stats() fakeGoInfraGitHubStats {
 	}
 }
 
-func testGoInfraWorkflowRun(status, conclusion string) GoInfraWorkflowRun {
-	return GoInfraWorkflowRun{
+func testGoInfraWorkflowRun(status, conclusion string) WorkflowRun {
+	return WorkflowRun{
 		ID: 123, URL: "https://github.com/microsoft/go-infra/actions/runs/123",
 		Status: status, Conclusion: conclusion, HeadSHA: testGoInfraHeadSHA, CreatedAt: time.Now().UTC(),
 	}
 }
 
-func testGoInfraPullRequest() GoInfraPullRequest {
-	return GoInfraPullRequest{
+func testGoInfraPullRequest() PullRequest {
+	return PullRequest{
 		Number: 42, Title: "Prepare release", URL: "https://github.com/microsoft/go-infra/pull/42",
-		BaseRef: goInfraDefaultRef, HeadRef: "release-change", HeadSHA: testGoInfraHeadSHA,
+		BaseRef: DefaultRef, HeadRef: "release-change", HeadSHA: testGoInfraHeadSHA,
 	}
 }
 
@@ -292,7 +292,7 @@ func TestKnownWorkflowMonitorPreservesTerminalProviderConclusions(t *testing.T) 
 			saved := testGoInfraWorkflowRun("queued", "")
 			github := &fakeGoInfraGitHub{
 				workflowRun:     saved,
-				workflowUpdates: []GoInfraWorkflowRun{testGoInfraWorkflowRun("completed", conclusion)},
+				workflowUpdates: []WorkflowRun{testGoInfraWorkflowRun("completed", conclusion)},
 			}
 			process := NewProcess(github.integration()).Processes()[1]
 			savedSnapshot, err := process.Prepare(context.Background(), nil)
@@ -369,7 +369,7 @@ func TestPreparedGraphDoesNotDiscoverOrStartAWorkflow(t *testing.T) {
 func TestDryRunCheckpointsWorkflowState(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		github := &fakeGoInfraGitHub{
-			workflowUpdates: []GoInfraWorkflowRun{
+			workflowUpdates: []WorkflowRun{
 				testGoInfraWorkflowRun("in_progress", ""),
 				testGoInfraWorkflowRun("completed", "success"),
 			},

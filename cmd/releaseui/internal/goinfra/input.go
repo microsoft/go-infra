@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/microsoft/go-infra/cmd/releaseui/internal/githubclient"
 )
 
 const (
@@ -20,27 +18,18 @@ const (
 	goInfraActionManualDispatch = "manual-dispatch"
 	goInfraDispatchModeDryRun   = "dry-run"
 	goInfraDispatchModePublish  = "publish"
-	goInfraWorkflowFile         = "create-go-infra-patch-release.yml"
-	goInfraRepository           = "microsoft/go-infra"
-	goInfraDefaultRef           = "main"
 	goInfraLabelTimeout         = 2 * time.Minute
 	goInfraWorkflowTimeout      = 30 * time.Minute
 )
-
-// GoInfraPullRequest is the immutable pull request metadata reviewed before applying a release label.
-type GoInfraPullRequest = githubclient.PullRequest
-
-// GoInfraWorkflowRun is the validated GitHub Actions run created by manual dispatch.
-type GoInfraWorkflowRun = githubclient.WorkflowRun
 
 // GitHubService is the GitHub behavior required by the Go-infra release process.
 type GitHubService interface {
 	Preflight(context.Context) (string, error)
 	PreflightReleaseOnMerge(context.Context) (string, error)
-	GetPullRequest(context.Context, int) (GoInfraPullRequest, error)
-	AddReleaseOnMergeLabel(context.Context, int, string) (GoInfraPullRequest, error)
-	DispatchPatchRelease(context.Context, bool) (GoInfraWorkflowRun, error)
-	PollWorkflowRun(context.Context, int64, func(GoInfraWorkflowRun) error) (GoInfraWorkflowRun, error)
+	GetPullRequest(context.Context, int) (PullRequest, error)
+	AddReleaseOnMergeLabel(context.Context, int, string) (PullRequest, error)
+	DispatchPatchRelease(context.Context, bool) (WorkflowRun, error)
+	PollWorkflowRun(context.Context, int64, func(WorkflowRun) error) (WorkflowRun, error)
 }
 
 type goInfraPlanInput struct {
@@ -77,12 +66,12 @@ func normalizeGoInfraPlanInput(input goInfraPlanInput) (goInfraPlanInput, int, e
 	}
 }
 
-func validateGoInfraPullRequest(pullRequest GoInfraPullRequest, expectedNumber int) error {
+func validateGoInfraPullRequest(pullRequest PullRequest, expectedNumber int) error {
 	if pullRequest.Number != expectedNumber || pullRequest.Number <= 0 {
 		return errors.New("GitHub returned a different pull request")
 	}
-	if pullRequest.BaseRef != goInfraDefaultRef {
-		return fmt.Errorf("go-infra pull request targets %q, expected %q", pullRequest.BaseRef, goInfraDefaultRef)
+	if pullRequest.BaseRef != DefaultRef {
+		return fmt.Errorf("go-infra pull request targets %q, expected %q", pullRequest.BaseRef, DefaultRef)
 	}
 	if pullRequest.Fork {
 		return errors.New("fork pull requests cannot use release-on-merge")
@@ -99,7 +88,7 @@ func validateGoInfraPullRequest(pullRequest GoInfraPullRequest, expectedNumber i
 	return nil
 }
 
-func validateGoInfraWorkflowRun(run *GoInfraWorkflowRun) error {
+func validateGoInfraWorkflowRun(run *WorkflowRun) error {
 	if run == nil || run.ID <= 0 {
 		return errors.New("go-infra workflow run is invalid")
 	}
