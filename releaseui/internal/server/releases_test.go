@@ -109,6 +109,46 @@ func TestPublishedViewRoutesDoNotLoadProcessOrCheckpoint(t *testing.T) {
 	}
 }
 
+func TestReleasePageDefaultsSuccessfulStepsFilter(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		status runstore.Status
+		step   coordinator.StepStatus
+		show   bool
+	}{
+		{"complete success", runstore.StatusSucceeded, coordinator.StepStatusSucceeded, true},
+		{"success with incomplete steps", runstore.StatusSucceeded, coordinator.StepStatusWaiting, false},
+		{"complete failure", runstore.StatusFailed, coordinator.StepStatusFailed, false},
+		{"running", runstore.StatusRunning, coordinator.StepStatusWaiting, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := newMemoryProcessRunStore()
+			run := testProcessRun(t)
+			run.Started = true
+			if test.status != runstore.StatusRunning {
+				run.Complete, run.Result = true, string(test.status)
+			}
+			seedReleaseRecord(store, testReleaseRunRecord(42, run, false, time.Now()))
+			store.views[42].Graph.Steps[0].Status = test.step
+			ui := newTestUI(t, WithReleaseRunStore(store))
+			body := getReleasePage(t, ui, "/releases/42")
+			filter := `<input type="checkbox" autocomplete="off"`
+			if test.show {
+				filter += " checked"
+			}
+			if !strings.Contains(body, filter+`> Show successful steps`) {
+				t.Fatalf("expected Show successful steps checked = %v", test.show)
+			}
+			_, actions, found := strings.Cut(body, `<nav class="release-progress-actions"`)
+			actions, _, closed := strings.Cut(actions, "</nav>")
+			if !found || !closed || !strings.Contains(actions, "Open tracking record 42") ||
+				strings.Count(body, "Open tracking record 42") != 1 {
+				t.Fatal("expected a single tracking-record link in the header actions")
+			}
+		})
+	}
+}
+
 func TestReleaseProgressStaysBoundToStartedRecord(t *testing.T) {
 	store := newMemoryProcessRunStore()
 	process := exampleProcess()

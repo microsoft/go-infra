@@ -8,6 +8,7 @@
   let pageURL = currentPageURL();
   let navigation;
   let events;
+  let stepLayout;
 
   function currentPageURL() {
     // Step links use fragments to reveal and scroll to rows without a page swap.
@@ -99,12 +100,61 @@
     });
   }
 
+  // Draw dependency arrows for the current step list, including after a page
+  // swap or live progress update replaces the rows.
+  function watchStepLayout() {
+    stepLayout?.disconnect();
+    const svg = page.querySelector(".step-arrows");
+    if (!svg) return;
+    const list = svg.nextElementSibling;
+    const rows = [...list.children];
+    stepLayout = new ResizeObserver(() => {
+      // Use the links in the rendered list as the dependency graph. A row hidden
+      // by the successful-step filter has no geometry to connect to.
+      const { top, width } = svg.getBoundingClientRect();
+      const visible = rows.filter((row) => row.getClientRects().length);
+      const bounds = new Map(visible.map((row) => [`#${row.id}`, row.getBoundingClientRect()]));
+      const edges = [];
+      for (const row of visible) {
+        const from = bounds.get(`#${row.id}`).top - top + 26;
+        for (const link of row.querySelectorAll(".step-dependencies a")) {
+          const target = bounds.get(link.hash);
+          if (!target) continue;
+          const to = target.bottom - top - 12;
+          edges.push({ from, to, start: Math.min(from, to), end: Math.max(from, to) });
+        }
+      }
+
+      // Reuse a gutter lane only once its previous connector has ended.
+      const lanes = [];
+      for (const edge of edges.sort((a, b) => a.start - b.start)) {
+        const lane = lanes.findIndex((end) => end < edge.start - 6);
+        edge.lane = lane < 0 ? lanes.length : lane;
+        lanes[edge.lane] = edge.end;
+      }
+      // Route from near the top of the dependent row to near the bottom of its
+      // prerequisite. Keep all lanes in the gutter, tightening them as needed.
+      const paths = edges.map(({ from, to, lane }) => {
+        const x = width - 12 - lane * Math.min(7, (width - 16) / lanes.length);
+        const bend = 5 * Math.sign(to - from);
+        const path = document.createElementNS(svg.namespaceURI, "path");
+        path.setAttribute("d", `M ${width} ${from} H ${x + 5} Q ${x} ${from} ${x} ${from + bend} V ${to - bend} Q ${x} ${to} ${x + 5} ${to} H ${width} m -4 -3 l 4 3 -4 3`);
+        return path;
+      });
+      svg.replaceChildren(...paths);
+    });
+    stepLayout.observe(list);
+    // Row sizes can change even when the list's total height stays the same.
+    rows.forEach((row) => stepLayout.observe(row));
+  }
+
   // Switch the live stream to the release on the current page. Updates replace
   // only the progress fragment, leaving the step filter and JSON panel intact.
   function watchProgress() {
     events?.close();
     let progress = page.querySelector("#release-progress[data-events]");
     if (!progress) return;
+    // Compare server markup, not the DOM after drawing dependency arrows.
     let markup = progress.innerHTML;
     const progressError = page.querySelector("#progress-error");
     const source = events = new EventSource(progress.dataset.events);
@@ -125,6 +175,7 @@
         markup = next.innerHTML;
         progress.replaceWith(next);
         progress = next;
+        watchStepLayout();
       }
     });
     source.addEventListener("progress-error", (event) => stop(`Unable to load release progress: ${event.data}`));
@@ -155,6 +206,7 @@
       page = next;
       bindJSONRepair();
       watchProgress();
+      watchStepLayout();
       const error = page.querySelector("[autofocus], #plan-form .input-error[tabindex]");
       const review = body?.get("action") === "prepare" && response.ok && page.querySelector("#review-heading");
       const focus = error || review || page.querySelector("h1");
@@ -228,5 +280,6 @@
     if (pageURL !== currentPageURL()) navigate(location.href, { fromHistory: true });
   });
   watchProgress();
+  watchStepLayout();
   bindJSONRepair();
 })();

@@ -340,6 +340,8 @@ Test runs are fixed to `dev/`.
 Do not confirm a real execution without authorization.
 
 The review and release pages show one row per workflow step, with direct prerequisites listed under **Requires**.
+Arrows in the left gutter point from each visible step to its visible prerequisites.
+Successful steps are shown by default when you open a fully completed, successful release and hidden by default otherwise.
 On the release page, use **Show successful steps** to change what you see, or follow a prerequisite link to reveal that row.
 During the pipeline wait step, the progress row reports whether the Azure build is queued, running, or complete.
 Build status is checked every five seconds, and the UI links to Azure DevOps for stage, job, and task details.

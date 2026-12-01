@@ -3,7 +3,7 @@
 {{end}}
 
 {{define "step-filter"}}
-<label class="step-filter"><input type="checkbox" autocomplete="off"> Show successful steps</label>
+<label class="step-filter"><input type="checkbox" autocomplete="off"{{if .}} checked{{end}}> Show successful steps</label>
 {{end}}
 
 {{define "steps"}}
@@ -12,6 +12,8 @@
 {{end}}
 {{if .Error}}<p class="input-error" role="alert">{{.Error}}</p>{{end}}
 {{if .Steps}}
+<div class="step-diagram">
+<svg class="step-arrows" aria-hidden="true"></svg>
 <ol class="step-list" aria-label="Release workflow steps">
   {{range .Steps}}
   {{$status := printf "%s" .Status}}
@@ -35,6 +37,7 @@
   </li>
   {{end}}
 </ol>
+</div>
 {{end}}
 {{end}}
 

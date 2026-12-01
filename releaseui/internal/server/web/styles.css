@@ -232,6 +232,9 @@ input[aria-invalid="true"] { border-color: var(--red); box-shadow: 0 0 0 3px rgb
 .progress-summary progress, .step-live-progress progress { accent-color: var(--cyan); }
 
 .step-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.step-diagram { position: relative; }
+.step-diagram:has(.step-dependencies a) { --step-gutter: 38px; padding-left: var(--step-gutter); }
+.step-arrows { position: absolute; inset: 0 auto 0 0; width: var(--step-gutter, 0px); height: 100%; pointer-events: none; fill: none; stroke: var(--cyan); stroke-opacity: .65; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
 .release-workflow:has(.step-filter input:not(:checked)) .step-card[data-status="succeeded"]:not(:target) { display: none; }
 .step-card { position: relative; padding: 10px 12px 10px 15px; border: 1px solid var(--border); border-radius: 9px; background: rgb(11 27 45 / 72%); overflow: hidden; scroll-margin-top: 95px; }
 .step-card:target { outline: 1px solid var(--cyan); }
