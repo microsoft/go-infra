@@ -229,7 +229,7 @@ func TestViewingUsesOnlyPublishedData(t *testing.T) {
 					t.Fatal(err)
 				}
 				if response.Record.View.Graph.Steps[0].Progress.Completed != 5 ||
-					foreign && response.ResumeURL != "" {
+					foreign && response.CanResume {
 
 					t.Fatalf("published view = %#v", response)
 				}
@@ -291,8 +291,8 @@ func TestPublishedResumeAvailability(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if (response.ResumeURL != "") != test.want {
-					t.Fatalf("Resume URL = %q, want available = %v", response.ResumeURL, test.want)
+				if response.CanResume != test.want {
+					t.Fatalf("can resume = %v, want %v", response.CanResume, test.want)
 				}
 				if loads.Load() != 0 || executions.Load() != 0 || store.updates.Load() != 0 ||
 					!reflect.DeepEqual(before, store.view) {
@@ -455,7 +455,7 @@ func TestStaleResumeDoesNotDuplicateLocalExecution(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if view.EventsURL != "/api/releases/1/events" || view.ResumeURL != "" {
+		if view.Live == nil || view.CanResume {
 			t.Fatalf("active local release offered resume instead of live progress: %#v", view)
 		}
 		request.Revision = store.record.Revision

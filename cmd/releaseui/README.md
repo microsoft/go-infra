@@ -13,7 +13,7 @@ Go infrastructure provides reviewed, confirmed actions for the GitHub-owned patc
 Each registered `contract.ProcessGroup` provides related concrete processes and shared dashboard metadata.
 Each `contract.Process` owns one input form and one stable persisted-state identity.
 It prepares a process-owned snapshot and loads a `contract.Run`, which owns mutable execution state and constructs its executable graph.
-The shared server derives process pages and API routes from those contracts.
+The shared server derives process pages from those contracts.
 
 ## Adding a release process
 
@@ -90,7 +90,7 @@ func (p *exampleProcess) InputForm(inputs *releaseinput.Set) any {
 
 Releaseui assigns field IDs in registration order, so `InputForm` must register the same fields in the same order each time.
 These IDs connect browser fields to Go bindings; they do not change the process's persisted input schema.
-Preparing a plan leaves the browser's input controls and their values intact, whether preparation succeeds or fails.
+Preparing a plan retains the submitted input values, whether preparation succeeds or fails.
 `Process.Prepare` validates the typed form result and returns a `StateSnapshot`.
 `Process.Validate` checks snapshot input and state before the host accepts prepared state, loads a run, imports a checkpoint, or saves captured state.
 It must accept valid intermediate states without changing the snapshot or performing external I/O.
@@ -143,8 +143,10 @@ Host snapshot and view reads always lock, including in race builds.
 Do not nest `Read` or `Update` callbacks or wait for another step inside them.
 Release-specific packages own target policy and call neutral Azure or GitHub clients for transport.
 `processrun.Manager` owns confirmation, execution sessions, checkpoints, and shutdown.
-`processrun.History` owns saved-view queries, selection, export, and import. The HTTP server
-translates requests and responses and streams the runner's published progress.
+`processrun.History` owns saved-view queries, selection, export, and import.
+The HTTP server renders the process and release pages with Go templates and handles their form submissions.
+Process preparation, execution, and snapshot inspection use the page routes rather than separate JSON endpoints.
+Within the release workflow, the browser swaps in those rendered pages without reloading the surrounding UI.
 
 `Process.Preflight` returns separate warning and blocking errors.
 A warning is displayed but permits a new release.
@@ -282,23 +284,19 @@ even when the matching process is not configured or its checkpoint uses an unsup
 The dashboard uses the same published data.
 
 Starting or resuming a release opens `/releases/<recordId>`.
-This page hides the setup sidebar.
-**Show inputs** reveals the process's input JSON.
-**Show state** reveals the process's non-input state as JSON.
-Both buttons explicitly read the saved snapshot, including older records whose display view does not contain inputs.
-Visible input and state panels refresh every five seconds and show the saved revision.
+**Inspect saved inputs and state** explicitly reads and displays both JSON values and their saved revision, including for older records whose display view does not contain inputs.
+To inspect a newer revision, reload the page.
 Inspection does not load a process run, construct executable steps, or modify the record.
 If a process already has an unfinished release, its setup page links to that release instead of displaying its execution in the input form.
 
-Release pages subscribe to live step events when this server owns the record's runner.
-Event streams are bound to the record ID, not the process ID, so a page cannot switch to a later release of the same process.
-The page also refreshes the stored view every five seconds for metadata and falls back to that view when live events are unavailable.
+While a release is unfinished, the page receives server-rendered progress over a single server-sent events connection.
+The server checks for changes every five seconds, using live step progress when it owns that record's runner and the stored view otherwise.
+Progress is scoped to the record ID, so a page cannot switch to a later release of the same process.
 Saved release pages show the last-published timestamp.
 The host assigns this timestamp when publishing checkpoints, progress, heartbeats, and the final outcome.
 Processes report live step progress through `ctl.ReportProgress`; `RunView` does not carry a timestamp.
 The dashboard and saved release page show the last heartbeat timestamp for unfinished runs.
-The dashboard refreshes its saved records every 15 seconds, so an active worker's newer heartbeats
-replace the displayed timestamp. Saved release pages refresh every five seconds.
+The dashboard refreshes its server-rendered lists every 15 seconds, so an active worker's newer heartbeats replace the displayed timestamp.
 Dashboard refreshes preserve keyboard focus on a card or action that remains available.
 After a minute without a heartbeat, an executing run is labeled **Probably interrupted**.
 This label does not change the stored record or automatically resume the run.
@@ -310,19 +308,20 @@ Records remain under **Ongoing releases** until they have both a terminal outcom
 tracking item. This includes successful runs with open tracking items and unfinished runs with
 closed tracking items. Closed terminal records appear under **Recent history** without rewriting
 the execution result. Closed unfinished records remain read-only.
-Clicking a card or **Open** opens its published release page. Its Azure DevOps browser link appears
-on the dashboard and release page. **View JSON** explicitly exports the execution checkpoint for
-manual repair and imports edited JSON only when the exported revision is still current. Import
-validates the process payload and executable graph before updating the record. It cannot change
-the process ID, input, or immutable intent digest. Stop the previous runner before
-repairing that release's state. Viewing any number of releases is independent of the configured
-execution sessions. Executing a different release for the same process still requires restarting
-that process session.
+Clicking a card or **Open** opens its published release page.
+The **Record** link on the dashboard opens the Azure DevOps tracking item.
+On the release page, **Inspect saved inputs and state** shows the JSON and provides a **Repair saved JSON** button.
+Repair explicitly exports the execution checkpoint and imports edited JSON only when the exported revision is still current.
+Import validates the process payload and executable graph before updating the record.
+It cannot change the process ID, input, or immutable intent digest.
+Stop the previous runner before repairing that release's state.
+Viewing any number of releases is independent of the configured execution sessions.
+Executing a different release for the same process still requires restarting that process session.
 
-Every new real run uses a two-step **Run** then **Confirm run** interaction.
-The second request must include explicit confirmation and the exact current plan digest, so a stale or changed plan is rejected.
-An open unfinished record offers **Resume release** then **Confirm resume** when its process is
-configured and it is not executing, or its last heartbeat is at least a minute old.
+To start a release, review the plan, open the run confirmation, and select **Confirm run**.
+To resume a release, review the saved release, check the authorization box, and submit the form.
+Starting requires the exact reviewed plan digest, and resuming also requires the reviewed record revision.
+An open unfinished record offers **Resume release** when its process is configured and it is not executing, or its last heartbeat is at least a minute old.
 Only that confirmed operation loads the checkpoint.
 Resume builds the saved run's graph in a fresh runner.
 It rechecks execution readiness and claims the reviewed record revision before any actions run.
@@ -340,11 +339,10 @@ Normal and rollback runs can publish production images under `public/`.
 Test runs are fixed to `dev/`.
 Do not confirm a real execution without authorization.
 
-The review page renders the coordinator DAG as a left-to-right dependency graph.
-The current go-images graph is a linear mirror, queue, and monitor sequence.
-During the pipeline wait step, the existing SSE stream reports whether the Azure build is queued,
-running, or complete. Build status is checked every five seconds, and the UI links to Azure DevOps
-for stage, job, and task details.
+The review and release pages show one row per workflow step, with direct prerequisites listed under **Requires**.
+On the release page, use **Show successful steps** to change what you see, or follow a prerequisite link to reveal that row.
+During the pipeline wait step, the progress row reports whether the Azure build is queued, running, or complete.
+Build status is checked every five seconds, and the UI links to Azure DevOps for stage, job, and task details.
 Steps that monitor an Azure pipeline or GitHub workflow link to it with **Open external run**.
 The tracking-record link remains separate.
 

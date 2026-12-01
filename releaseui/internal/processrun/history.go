@@ -35,7 +35,7 @@ type History struct {
 func (h *History) Dashboard(ctx context.Context) webview.DashboardResponse {
 	result := webview.DashboardResponse{
 		Ongoing: []webview.ReleaseSummary{},
-		Recent:  []webview.ReleaseSummary{}, Processes: h.manager.processes.Summaries(),
+		Recent:  []webview.ReleaseSummary{},
 	}
 	active, activeErr := h.reader.QueryViews(ctx, false, dashboardActiveLimit)
 	recent, recentErr := h.reader.QueryViews(ctx, true, dashboardRecentLimit)
@@ -46,13 +46,9 @@ func (h *History) Dashboard(ctx context.Context) webview.DashboardResponse {
 			continue
 		}
 		view := record.View
-		status := string(view.Status)
-		if view.Status == runstore.StatusRunning && !view.Executing {
-			status = "saved"
-		}
 		summary := webview.ReleaseSummary{
-			Name: view.Name, Mark: view.Mark, Mode: view.Detail,
-			Status: status, SavedStatus: string(view.Status), UpdatedAt: view.UpdatedAt,
+			Name: view.Name, Mark: view.Mark, Detail: view.Detail,
+			Status: publishedReleaseStatus(view), SavedStatus: string(view.Status), UpdatedAt: view.UpdatedAt,
 			RecordID: record.ID, RecordURL: record.URL,
 			Closed: record.Closed, Href: releaseViewPath(record.ID),
 		}
@@ -66,7 +62,19 @@ func (h *History) Dashboard(ctx context.Context) webview.DashboardResponse {
 	return result
 }
 
-// View only requests published data; even an unavailable process checkpoint remains observable.
+func publishedReleaseStatus(view *runstore.View) string {
+	if view.Status == runstore.StatusRunning {
+		switch {
+		case !view.Executing:
+			return "saved"
+		case time.Since(view.UpdatedAt) >= staleHeartbeatTimeout:
+			return "stale"
+		}
+	}
+	return string(view.Status)
+}
+
+// View reads published data without loading a checkpoint and includes local progress when available.
 func (h *History) View(ctx context.Context, id int) (webview.ReleaseViewResponse[*runstore.ViewRecord], error) {
 	record, err := h.reader.GetView(ctx, id)
 	if err != nil {
@@ -75,14 +83,14 @@ func (h *History) View(ctx context.Context, id int) (webview.ReleaseViewResponse
 	if err := runstore.ValidateViewRecord(record); err != nil {
 		return webview.ReleaseViewResponse[*runstore.ViewRecord]{}, newError(ErrorStore, err)
 	}
-	result := webview.ReleaseViewResponse[*runstore.ViewRecord]{Record: record}
-	if _, live := h.manager.ReleaseRunner(id); live {
-		result.EventsURL = fmt.Sprintf("/api/releases/%d/events", id)
-	} else if _, configured := h.manager.processes.Lookup(record.View.ProcessID); configured &&
-		!record.Closed && record.View.Status == runstore.StatusRunning &&
-		(!record.View.Executing || time.Since(record.View.UpdatedAt) >= staleHeartbeatTimeout) {
-
-		result.ResumeURL = "/api/processes/" + record.View.ProcessID + "/resume"
+	result := webview.ReleaseViewResponse[*runstore.ViewRecord]{Record: record, Status: string(record.View.Status)}
+	if runner, live := h.manager.ReleaseRunner(id); live {
+		snapshot := runner.Snapshot()
+		result.Live = &snapshot
+	} else if record.View.Status == runstore.StatusRunning {
+		result.Status = publishedReleaseStatus(record.View)
+		_, configured := h.manager.processes.Lookup(record.View.ProcessID)
+		result.CanResume = configured && !record.Closed && result.Status != "running"
 	}
 	return result, nil
 }

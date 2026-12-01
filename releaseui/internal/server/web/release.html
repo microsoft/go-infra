@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Release.Record.View.Name}} · {{if .Brand}}{{.Brand}} {{end}}Release UI</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/workflow.js" defer></script>
+</head>
+<body data-brand="{{.Brand}}">
+{{template "topbar" .}}
+{{template "workflow-error"}}
+<main class="release-main" id="workflow-page">
+  <section class="release-hero">
+    {{with .Release.Record.View}}
+    <div class="release-product-mark" aria-hidden="true">{{.Mark}}</div>
+    <div>
+      <p class="eyebrow">Saved release</p>
+      <h1>{{.Name}}</h1>
+      <p class="hero-copy">{{.Detail}}</p>
+    </div>
+    {{end}}
+  </section>
+  <section class="panel release-plan-panel">
+    <div class="panel-heading plan-heading release-progress-heading">
+      <div>
+        <h2>Release progress</h2>
+        {{with .Release.Record.View.Plan}}<p class="field-help">{{.Subtitle}}</p>{{end}}
+      </div>
+      <nav class="release-progress-actions" aria-label="Release details">
+        {{with .Release.Record.URL}}
+        <a class="button button-secondary compact-button" href="{{.}}" target="_blank" rel="noreferrer">Open tracking record {{$.Release.Record.ID}} ↗</a>
+        {{end}}
+        {{if or .Snapshot .SnapshotError}}
+        <a data-nav class="button button-secondary compact-button" href="/releases/{{.Release.Record.ID}}">Hide saved inputs and state</a>
+        {{else}}
+        <a data-nav class="button button-secondary compact-button" href="/releases/{{.Release.Record.ID}}?snapshot=1">Inspect saved inputs and state</a>
+        {{end}}
+      </nav>
+    </div>
+    {{if .Error}}<p class="input-error" role="alert">{{.Error}}</p>{{end}}
+    {{if .SnapshotError}}<p class="input-error" role="alert">Unable to load saved inputs and state: {{.SnapshotError}}</p>{{end}}
+    {{with .Snapshot}}
+    <section class="release-inputs" aria-labelledby="saved-json-heading">
+      <h3 id="saved-json-heading">Saved inputs and state</h3>
+      <p class="field-help">Saved revision {{.Revision}}.</p>
+      <h4>Release inputs</h4>
+      <pre>{{.InputJSON}}</pre>
+      <h4>Release state</h4>
+      <pre>{{.StateJSON}}</pre>
+      <div class="release-inputs-actions">
+        <button id="json-open" class="button button-secondary compact-button" type="button">Repair saved JSON</button>
+        <p id="json-load-error" class="input-error" role="alert" hidden></p>
+      </div>
+    </section>
+    <dialog id="json-dialog" class="json-dialog" aria-labelledby="json-dialog-title" data-record-id="{{$.Release.Record.ID}}">
+      <div class="json-dialog-heading">
+        <h2 id="json-dialog-title">Repair release {{$.Release.Record.ID}} JSON</h2>
+        <button id="json-close" class="dialog-close" type="button" aria-label="Close JSON editor">×</button>
+      </div>
+      <label for="json-editor">Release record export</label>
+      <textarea id="json-editor" spellcheck="false"></textarea>
+      <p id="json-error" class="input-error" role="alert" hidden></p>
+      <div class="json-dialog-actions">
+        <button id="json-copy" class="button button-secondary" type="button">Copy JSON</button>
+        <button id="json-save" class="button button-danger" type="button">Save repaired state</button>
+      </div>
+    </dialog>
+    {{end}}
+    {{with .Release.Record.View.Plan}}
+    {{if .Facts}}
+    <div class="source-grid">
+      {{range .Facts}}<article class="source-card"><span>{{.Label}}</span><strong>{{.Value}}</strong></article>{{end}}
+    </div>
+    {{end}}
+    {{end}}
+    <section class="release-workflow" aria-labelledby="release-workflow-heading">
+      <div class="release-workflow-heading">
+        <h3 id="release-workflow-heading">Workflow steps</h3>
+        {{template "step-filter"}}
+      </div>
+      <p id="progress-error" class="input-error" role="alert" hidden></p>
+      {{template "release-progress" .}}
+    </section>
+  </section>
+</main>
+</body>
+</html>

@@ -5,8 +5,8 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/microsoft/go-infra/releaseui/coordinator"
-	"github.com/microsoft/go-infra/releaseui/internal/webview"
 	"github.com/microsoft/go-infra/releaseui/runstore"
 )
 
@@ -25,9 +24,11 @@ func TestProcessSelectionNavigation(t *testing.T) {
 	example := exampleProcess()
 	processes := exampleProcess()
 	processes.definition = testProcessDefinition("processes")
+	store := newMemoryProcessRunStore()
+	seedReleaseRecord(store, testReleaseRunRecord(42, testProcessRun(t), false, time.Now()))
 	ui := newTestUIWithProcess(t, example,
 		WithProcesses(newFakeProcessGroup(example), newFakeProcessGroup(processes)),
-		WithReleaseRunStore(newMemoryProcessRunStore()),
+		WithReleaseRunStore(store),
 	)
 	sharedTopbar := []string{
 		`<a class="brand" href="/"`,
@@ -68,7 +69,7 @@ func TestProcessSelectionNavigation(t *testing.T) {
 			path:   "/processes/example",
 			status: http.StatusOK,
 			present: []string{
-				`<title>Release Process · Release UI</title>`,
+				`<title>Examples Release · Release UI</title>`,
 				`id="plan-form"`,
 			},
 		},
@@ -80,7 +81,8 @@ func TestProcessSelectionNavigation(t *testing.T) {
 		{
 			path:    "/releases/42",
 			status:  http.StatusOK,
-			present: []string{`id="plan-form"`},
+			present: []string{`id="release-progress"`},
+			absent:  []string{`id="plan-form"`},
 		},
 		{path: "/example", status: http.StatusNotFound},
 		{path: "/processes/unknown", status: http.StatusNotFound},
@@ -128,19 +130,6 @@ func TestProcessSelectionNavigation(t *testing.T) {
 	closeResponse(t, health)
 	if health.StatusCode != http.StatusNoContent {
 		t.Fatalf("health status = %d, want %d", health.StatusCode, http.StatusNoContent)
-	}
-
-	response, err := ui.client.Get(ui.http.URL + "/api/dashboard")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	var dashboard webview.DashboardResponse
-	decodeResponse(t, response, &dashboard)
-	if len(dashboard.Processes) != 2 || dashboard.Processes[0].Href != "/processes/example" ||
-		dashboard.Processes[1].Href != "/processes/processes" {
-
-		t.Fatalf("dashboard processes = %#v", dashboard.Processes)
 	}
 }
 
@@ -195,10 +184,12 @@ func TestProcessSelectionRendersGroupCards(t *testing.T) {
 
 func TestBrandRenderedAcrossPages(t *testing.T) {
 	const brand = "Example <Go & Co>"
+	store := newMemoryProcessRunStore()
+	seedReleaseRecord(store, testReleaseRunRecord(42, testProcessRun(t), false, time.Now()))
 	ui := newTestUIWithProcess(t, exampleProcess(),
 		WithBrand(brand),
 		WithInstructionsURL("https://example.test/docs?source=release&lang=en"),
-		WithReleaseRunStore(newMemoryProcessRunStore()),
+		WithReleaseRunStore(store),
 	)
 	for _, path := range []string{"/", "/processes", "/processes/example", "/releases/42"} {
 		response, err := ui.client.Get(ui.http.URL + path)
@@ -277,8 +268,12 @@ func TestDashboardHistoryQueryLink(t *testing.T) {
 			if !strings.Contains(history, "Loading recent history") {
 				t.Error("recent history is missing its loading placeholder")
 			}
-			if got := strings.Contains(history, link); got != test.want {
-				t.Errorf("history query link present = %v, want %v\n%s", got, test.want, history)
+			wantLinks := 0
+			if test.want {
+				wantLinks = 1
+			}
+			if got := strings.Count(history, link); got != wantLinks {
+				t.Errorf("history query links = %d, want %d\n%s", got, wantLinks, history)
 			}
 			if got := strings.Contains(string(body), ">Query <span"); got != test.want {
 				t.Errorf("query label present = %v, want %v", got, test.want)
@@ -402,23 +397,20 @@ func TestListenAndServeWaitsForFinalCheckpoint(t *testing.T) {
 				t.Fatal(err)
 			}
 			response.Body.Close()
-			body, err := json.Marshal(webview.ReleaseStartRequest{
-				RecordID: record.ID, Revision: record.Revision, PlanDigest: state.Digest, Confirmed: true,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			request, err := http.NewRequest(http.MethodPost, baseURL+"/api/processes/example/resume", strings.NewReader(string(body)))
+			body := fmt.Sprintf("digest=%s&confirmed=yes&revision=%d", state.Digest, record.Revision)
+			path := fmt.Sprintf("/releases/%d", record.ID)
+			request, err := http.NewRequest(http.MethodPost, baseURL+path, strings.NewReader(body))
 			if err != nil {
 				t.Fatal(err)
 			}
 			request.Header.Set("Origin", baseURL)
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			response, err = client.Do(request)
 			if err != nil {
 				t.Fatal(err)
 			}
 			response.Body.Close()
-			if response.StatusCode != http.StatusAccepted {
+			if response.StatusCode != http.StatusOK || response.Request.URL.Path != path {
 				t.Fatalf("resume status = %d", response.StatusCode)
 			}
 			select {

@@ -397,7 +397,7 @@ func TestFinalViewValidationFailureIsVisible(t *testing.T) {
 	})}
 	manager.executeProcessRun(session, session.state.Digest, manager.ctx, session.runner, steps, run, checkpointer)
 	current, ok := manager.Current("example")
-	if !ok || manager.Running("example") || current.Execution.Run.Result != resultUncertain ||
+	if !ok || manager.Running("example") || current.Result != resultUncertain ||
 		!strings.Contains(session.runner.Snapshot().Error, "invalid HTTPS link") || store.updates.Load() != 0 {
 
 		t.Fatalf("invalid display produced a success-shaped result: %#v", current)
@@ -538,8 +538,8 @@ func TestFinalPersistenceFailureIsVisible(t *testing.T) {
 		t.Fatalf("completion snapshot = %#v", snapshot)
 	}
 	current, found := manager.Current("example")
-	if !found || current.Execution.Run.Result != resultUncertain {
-		t.Fatalf("browser outcome = %#v, found = %v", current.Execution.Run, found)
+	if !found || current.Result != resultUncertain {
+		t.Fatalf("current result = %q, found = %v", current.Result, found)
 	}
 	session.mu.Lock()
 	defer session.mu.Unlock()
@@ -624,7 +624,7 @@ func TestShutdownWaitsForCheckpointAndAllowsResume(t *testing.T) {
 		}
 		other := New(context.Background(), manager.processes, store)
 		view, err := other.History().View(context.Background(), 1)
-		if err != nil || view.ResumeURL == "" {
+		if err != nil || !view.CanResume {
 			t.Fatalf("interrupted run cannot offer Resume: %#v, %v", view, err)
 		}
 		close(release)
@@ -991,7 +991,7 @@ func TestStartReturnsSnapshotCaptureError(t *testing.T) {
 	failure := errors.New("snapshot encoding failed")
 	run.snapshotErr = failure
 	_, err = manager.Start(context.Background(), "example", webview.ReleaseStartRequest{
-		PlanDigest: prepared.Execution.PlanDigest, Confirmed: true,
+		PlanDigest: prepared.PlanDigest, Confirmed: true,
 	})
 	if !errors.Is(err, failure) || manager.Running("example") || store.updates.Load() != 0 {
 		t.Fatalf("start error=%v, running=%v, writes=%d", err, manager.Running("example"), store.updates.Load())

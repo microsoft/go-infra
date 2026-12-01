@@ -3,144 +3,155 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Release Process · {{if .Brand}}{{.Brand}} {{end}}Release UI</title>
+  <title>{{.Process.Group.Identity.Name}} Release · {{if .Brand}}{{.Brand}} {{end}}Release UI</title>
   <link rel="stylesheet" href="/assets/styles.css">
-  <script src="/assets/process.js" defer></script>
-  <script src="/assets/status.js" defer></script>
   <script src="/assets/workflow.js" defer></script>
 </head>
 <body data-brand="{{.Brand}}">
 {{template "topbar" .}}
-
-  <main class="release-main">
-    <section class="release-hero">
-      <div id="process-mark" class="release-product-mark" aria-hidden="true"></div>
+{{template "workflow-error"}}
+<main class="release-main" id="workflow-page">
+  <section class="release-hero">
+    {{with .Process.Group.Identity}}
+    <div class="release-product-mark" aria-hidden="true">{{.Mark}}</div>
+    <div>
+      <p class="eyebrow">Release process</p>
+      <h1>Release {{.Name}}.</h1>
+      <p class="hero-copy">{{.Description}}</p>
+      {{with .DocumentationURL}}
+      <a class="release-guide-link" href="{{.}}" target="_blank" rel="noreferrer">Release documentation ↗</a>
+      {{end}}
+    </div>
+    {{end}}
+    <div class="safety-card compact-safety">
+      <span class="safety-icon" aria-hidden="true">i</span>
       <div>
-        <p class="eyebrow">Release process</p>
-        <h1 id="process-name">Loading release process…</h1>
-        <p id="process-description" class="hero-copy"></p>
-        <a id="process-documentation" class="release-guide-link" target="_blank" rel="noreferrer" hidden>
-          Release documentation <span aria-hidden="true">↗</span>
-        </a>
+        <strong>Preflight checks</strong>
+        {{if .Preflight.ExternalExecutionEnabled}}
+        <p>Preflight checks found no blockers. The current environment is expected to be able to complete a release of this type.</p>
+        {{else}}
+        <p>Planning is blocked. Resolve the blockers below before preparing a release.</p>
+        {{end}}
+        <ul class="preflight-list">
+          {{range .Preflight.Checks}}
+          <li data-status="{{.Status}}" title="{{.Details}}">{{if eq .Status "warning"}}Warning: {{else if eq .Status "unavailable"}}Blocker: {{end}}{{.Name}}{{if ne .Status "passed"}}: {{.Details}}{{end}}</li>
+          {{end}}
+        </ul>
       </div>
-      <div id="process-safety" class="safety-card compact-safety" hidden>
-        <span class="safety-icon" aria-hidden="true">✓</span>
+    </div>
+  </section>
+
+  <section class="release-layout">
+    <aside class="panel release-options-panel">
+      <div class="panel-heading">
+        <span class="step-number">01</span>
+        <h2>{{or .Process.Definition.InputPreamble "Configure release"}}</h2>
+      </div>
+      <nav class="process-variants" aria-labelledby="process-variants-label">
+        <p id="process-variants-label">Release type</p>
+        <ul>
+          {{range .Process.Group.Processes}}
+          <li><a data-nav href="/processes/{{.Definition.ID}}" {{if eq .Definition.ID $.Process.Definition.ID}}aria-current="page"{{end}}>{{.Definition.Name}}</a></li>
+          {{end}}
+        </ul>
+      </nav>
+      <p class="field-help">{{.Process.Definition.Description}}</p>
+      {{with .Process.Definition.Notice}}
+      <div class="lock-summary"><span aria-hidden="true">🔒</span><p><strong>{{.Title}}</strong> {{.Message}}</p></div>
+      {{end}}
+      {{if or (not .RecordID) .Complete}}
+      <form method="post" action="/processes/{{.Process.Definition.ID}}" id="plan-form">
+        <input type="hidden" name="action" value="prepare">
+        {{if and .Error (not .ErrorInput)}}
+        <div class="input-error" role="alert" tabindex="-1"><strong>Unable to continue</strong><p>{{.Error}}</p></div>
+        {{end}}
+        {{range .Process.Inputs}}
+        {{$invalid := eq .ID $.ErrorInput}}
+        <div class="variant-input">
+          <label for="input-{{.ID}}">{{.Label}}</label>
+          <input id="input-{{.ID}}" name="{{.ID}}" type="{{.Type}}"
+            value="{{index $.Inputs .ID}}" placeholder="{{.Placeholder}}" autocomplete="off" required
+            {{if eq .Type "number"}}min="1" step="1" inputmode="numeric"{{end}}
+            {{if or .Description $invalid}}aria-describedby="{{if .Description}}help-{{.ID}}{{end}}{{if $invalid}} error-{{.ID}}{{end}}"{{end}}
+            {{if $invalid}}aria-invalid="true" autofocus{{end}}>
+          {{if .Description}}<p id="help-{{.ID}}" class="field-help">{{.Description}}</p>{{end}}
+          {{if $invalid}}<p id="error-{{.ID}}" class="field-error" role="alert">{{$.Error}}</p>{{end}}
+        </div>
+        {{end}}
+        <button class="button button-primary" type="submit" data-pending="Resolving and validating…" {{if not .Preflight.PlanningEnabled}}disabled{{end}}>
+          <span>{{or .Process.Definition.InputSubmitLabel "Prepare release"}}</span><span aria-hidden="true">→</span>
+        </button>
+      </form>
+      {{else if .Error}}
+      <p class="input-error" role="alert">{{.Error}}</p>
+      {{end}}
+    </aside>
+
+    <section class="panel release-plan-panel">
+      <div class="panel-heading plan-heading">
+        <span class="step-number">02</span>
         <div>
-          <strong id="safety-title">Checking execution boundaries</strong>
-          <p id="safety-copy">No external request is sent while preparing a plan.</p>
-          <ul id="preflight-list" class="preflight-list"></ul>
+          <h2 id="review-heading" tabindex="-1">Review and run</h2>
+          {{if not .RecordID}}
+          <p>{{with .Plan}}{{or .Subtitle "Review the prepared release plan."}}{{else}}Configure the release to prepare a validated plan.{{end}}</p>
+          {{end}}
         </div>
       </div>
-    </section>
-
-    <section id="workflow-section" class="release-layout" hidden>
-      <aside class="panel release-options-panel">
-        <div class="panel-heading">
-          <span class="step-number">01</span>
-          <div>
-            <h2 id="workflow-heading">Configure release</h2>
-          </div>
+      {{if .RecordID}}
+      <div class="empty-state">
+        <div>
+          <h3>{{if .Complete}}Previous{{else}}Existing{{end}} release</h3>
+          <p>Open the release page to follow progress or resume it.</p>
+          <a data-nav class="button button-secondary" href="/releases/{{.RecordID}}">Open release</a>
         </div>
-
-        <form id="plan-form">
-          <label for="process-variant">Release process</label>
-          <select id="process-variant"></select>
-          <p id="variant-description" class="field-help"></p>
-          <div id="variant-notice" class="lock-summary" hidden>
-            <span aria-hidden="true">🔒</span>
-            <p><strong id="variant-notice-title"></strong> <span id="variant-notice-copy"></span></p>
-          </div>
-          <div id="process-inputs"></div>
-          <div id="input-error" class="input-error" role="alert" tabindex="-1" hidden>
-            <strong>Check the inputs</strong>
-            <p id="input-error-message"></p>
-          </div>
-          <button id="plan-button" class="button button-primary" type="submit">
-            <span>Prepare release</span>
-            <span aria-hidden="true">→</span>
-          </button>
-        </form>
-      </aside>
-
-      <section class="panel release-plan-panel">
-        <div class="panel-heading plan-heading">
-          <span class="step-number">02</span>
-          <div>
-            <h2>Review and run</h2>
-            <p id="plan-subtitle">Configure the release to prepare a validated plan.</p>
-          </div>
-          <button id="release-inputs-toggle" class="button button-secondary compact-button" type="button" aria-expanded="false" aria-controls="release-inputs" disabled hidden>Show inputs</button>
-          <button id="release-state-toggle" class="button button-secondary compact-button" type="button" aria-expanded="false" aria-controls="release-state" disabled hidden>Show state</button>
+      </div>
+      {{else if .PlanDigest}}
+      <div class="plan-content">
+        {{with .Plan}}
+        {{if .Facts}}
+        <div class="source-grid">
+          {{range .Facts}}
+          <article class="source-card"><span>{{.Label}}</span><strong>{{.Value}}</strong>{{if .Detail}}<div class="field-help">{{factDetail .}}</div>{{end}}</article>
+          {{end}}
         </div>
-
-        <section id="existing-release" class="empty-state" hidden>
-          <h3 id="existing-release-title">Existing release</h3>
-          <p>Open the release page to follow its progress or resume it.</p>
-          <a id="existing-release-link" class="button button-secondary">Open release</a>
+        {{end}}
+        {{end}}
+        {{if .Progress.Steps}}
+        {{template "steps" .Progress}}
+        {{end}}
+        {{if .Preflight.ExternalExecutionEnabled}}
+        <section class="execution-controls">
+          <p class="eyebrow">External execution</p>
+          <h3>Run release</h3>
+          <p class="execution-warning">This starts the configured external release workflow.</p>
+          <details class="run-confirmation">
+            <summary class="button button-danger">{{with .Plan}}{{or .ExecutionButtonLabel "Run release"}}{{else}}Run release{{end}}</summary>
+            <form method="post" action="/processes/{{.Process.Definition.ID}}">
+              <input type="hidden" name="action" value="start">
+              <input type="hidden" name="digest" value="{{.PlanDigest}}">
+              <input type="hidden" name="confirmed" value="yes">
+              <strong>Confirm this run</strong>
+              <p class="execution-warning">Confirm that you reviewed this plan and authorize its external actions.</p>
+              <div class="execution-actions">
+                <button class="button button-secondary" type="button" data-cancel-confirmation>Cancel</button>
+                <button class="button button-danger" type="submit" data-pending="Starting release…"><span>Confirm run</span></button>
+              </div>
+            </form>
+          </details>
         </section>
-
-        <div id="empty-state" class="empty-state">
+        {{end}}
+      </div>
+      {{else}}
+      <div class="empty-state">
+        <div>
           <div class="empty-graphic" aria-hidden="true"><span></span><span></span><span></span></div>
           <h3>No release prepared</h3>
           <p>Complete the available inputs to prepare a release plan.</p>
         </div>
-
-        <div id="plan-content" class="plan-content" hidden>
-          <span id="release-status" class="status-badge" hidden></span>
-          <p id="checkpoint-warning" class="input-error" role="alert" hidden></p>
-          <p id="release-snapshot-error" class="tracking-error" role="alert" hidden></p>
-          <section id="release-inputs" class="release-inputs" aria-labelledby="release-inputs-title" hidden>
-            <h3 id="release-inputs-title">Release inputs</h3>
-            <p id="release-input-revision" class="field-help"></p>
-            <pre id="release-input-values">Loading saved inputs…</pre>
-          </section>
-          <section id="release-state" class="release-inputs" aria-labelledby="release-state-title" hidden>
-            <h3 id="release-state-title">Saved release state</h3>
-            <p id="release-state-revision" class="field-help"></p>
-            <pre id="release-state-values">Loading saved state…</pre>
-          </section>
-          <div id="plan-facts" class="source-grid"></div>
-
-          <div class="progress-summary" aria-live="polite">
-            <div>
-              <span id="progress-label">Ready</span>
-              <strong id="progress-count"></strong>
-            </div>
-            <div class="progress-track" aria-hidden="true"><span id="progress-bar"></span></div>
-            <div id="status-counts" class="status-counts"></div>
-          </div>
-          <div id="step-graph" class="step-graph-viewport" aria-label="Release workflow dependency graph">
-            <svg id="step-edges" class="step-graph-edges" aria-hidden="true"></svg>
-            <div id="step-list" class="step-graph-list" role="list"></div>
-          </div>
-          <div id="execution-links" class="execution-links" hidden>
-            <a id="record-link" class="execution-link" target="_blank" rel="noreferrer" hidden></a>
-          </div>
-
-          <section id="execution-controls" class="execution-controls" hidden>
-            <p class="eyebrow">External execution</p>
-            <h3 id="execution-title">Run release</h3>
-            <p id="execution-warning" class="execution-warning"></p>
-            <div id="run-confirmation" class="run-confirmation" role="status" hidden>
-              <strong>Confirm this run</strong>
-              <p id="run-confirmation-copy"></p>
-            </div>
-            <div class="execution-actions">
-              <button id="execution-cancel" class="button button-secondary" type="button" hidden>Cancel</button>
-              <button id="execution-button" class="button button-danger" type="button" disabled>Run release</button>
-            </div>
-          </section>
-          <p id="execution-unavailable" class="demo-unavailable" hidden></p>
-        </div>
-      </section>
+      </div>
+      {{end}}
     </section>
-  </main>
-
-  <dialog id="connection-lost" class="json-dialog" aria-labelledby="connection-lost-title">
-    <h2 id="connection-lost-title">Live progress connection lost</h2>
-    <p>Progress may be out of date. Refresh this page to reconnect.</p>
-    <button id="connection-reload" class="button button-primary" type="button">Refresh page</button>
-  </dialog>
-  <div id="toast" class="toast" role="alert" aria-live="assertive" hidden></div>
+  </section>
+</main>
 </body>
 </html>

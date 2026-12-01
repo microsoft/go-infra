@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
 	"io/fs"
 	"net"
@@ -21,7 +20,6 @@ import (
 	"time"
 
 	"github.com/microsoft/go-infra/releaseui/contract"
-	"github.com/microsoft/go-infra/releaseui/coordinator"
 	"github.com/microsoft/go-infra/releaseui/internal/azdorunstore"
 	"github.com/microsoft/go-infra/releaseui/internal/localserver"
 	"github.com/microsoft/go-infra/releaseui/internal/processregistry"
@@ -40,11 +38,6 @@ const (
 
 	maxReleaseRecordImportSize = 1 << 20
 )
-
-type processRequest struct {
-	runner   *coordinator.StepRunner
-	prepared bool
-}
 
 // Option customizes a Server.
 type Option func(*Server)
@@ -134,244 +127,156 @@ func (s *Server) Handler() http.Handler {
 		panic(fmt.Sprintf("create embedded web filesystem: %v", err))
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", s.handlePage)
+	mux.HandleFunc("GET /{$}", s.handlePage)
 	mux.HandleFunc("GET /processes", s.handlePage)
-	for _, registered := range s.processes.Ordered() {
-		definition := registered.Definition
-		processID := definition.ID
-		mux.HandleFunc("GET "+processregistry.Path(processID), s.handlePage)
-		prefix := "/api/processes/" + processID
-		mux.HandleFunc("GET "+prefix+"/preflight", func(response http.ResponseWriter, request *http.Request) {
-			s.handleProcessRunPreflight(processID, response, request)
-		})
-		mux.HandleFunc("GET "+prefix+"/plan", s.getProcessPlan(processID))
-		mux.HandleFunc("POST "+prefix+"/plan", s.prepareProcess(processID))
-		mux.HandleFunc("POST "+prefix+"/start", s.requireActiveProcess(processID, func(response http.ResponseWriter, request *http.Request, _ processRequest) {
-			s.handleStartProcessRun(processID, response, request, false)
-		}))
-		mux.HandleFunc("POST "+prefix+"/resume", s.requireActiveProcess(processID, func(response http.ResponseWriter, request *http.Request, _ processRequest) {
-			s.handleStartProcessRun(processID, response, request, true)
-		}))
-		mux.HandleFunc("GET "+prefix+"/state", s.requireActiveProcess(processID, s.handleState))
-		mux.HandleFunc("GET "+prefix+"/events", s.requireActiveProcess(processID, s.handleEvents))
-	}
+	mux.HandleFunc("GET /processes/{id}", s.handleProcessPage)
+	mux.HandleFunc("POST /processes/{id}", s.handleProcessPage)
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(assets))))
 	mux.HandleFunc("GET /api/health", func(response http.ResponseWriter, _ *http.Request) {
 		response.Header().Set("Cache-Control", "no-store")
 		response.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("GET /api/dashboard", s.handleDashboard)
-	mux.HandleFunc("GET /releases/{id}", s.handlePage)
-	mux.HandleFunc("GET /api/releases/{id}/view", s.handleReleaseView)
-	mux.HandleFunc("GET /api/releases/{id}/snapshot", s.handleReleaseSnapshot)
-	mux.HandleFunc("GET /api/releases/{id}/events", s.handleReleaseEvents)
+	mux.HandleFunc("GET /dashboard", s.handleDashboard)
+	mux.HandleFunc("GET /releases/{id}", s.handleReleasePage)
+	mux.HandleFunc("POST /releases/{id}", s.handleReleasePage)
+	mux.HandleFunc("GET /releases/{id}/events", s.handleReleaseEvents)
 	mux.HandleFunc("GET /api/releases/{id}/export", s.handleExportRelease)
 	mux.HandleFunc("POST /api/releases/{id}/import", s.handleImportRelease)
-	mux.HandleFunc("GET /api/processes/{id}", s.handleProcess)
 	return s.localSession.Protect(mux)
 }
 
-func (s *Server) prepareProcess(processID string) http.HandlerFunc {
-	return func(response http.ResponseWriter, request *http.Request) {
-		s.handlePrepareProcessRun(processID, response, request)
-	}
-}
-
-func (s *Server) getProcessPlan(processID string) http.HandlerFunc {
-	return func(response http.ResponseWriter, request *http.Request) {
-		s.handleGetProcessRun(processID, response)
-	}
-}
-
-func (s *Server) requireActiveProcess(
-	processID string,
-	handler func(http.ResponseWriter, *http.Request, processRequest),
-) http.HandlerFunc {
-	return func(response http.ResponseWriter, request *http.Request) {
-		bound, err := s.captureProcessRequest(processID)
-		if err != nil {
-			writeError(response, http.StatusConflict, err.Error())
-			return
-		}
-		handler(response, request, bound)
-	}
-}
-
-func (s *Server) captureProcessRequest(processID string) (processRequest, error) {
-	runner, prepared, ok := s.runs.Active(processID)
-	if !ok {
-		return processRequest{}, errors.New("release process is not configured")
-	}
-	return processRequest{runner: runner, prepared: prepared}, nil
-}
-
 func (s *Server) handlePage(response http.ResponseWriter, request *http.Request) {
-	name := "index.html"
 	if request.URL.Path == "/processes" {
-		name = "processes.html"
-	} else if strings.HasPrefix(request.URL.Path, "/releases/") {
-		if _, ok := releaseRecordID(response, request); !ok {
-			return
-		}
-		name = "process.html"
-	} else if request.URL.Path != "/" {
-		var ok bool
-		name, ok = s.processes.Page(request.URL.Path)
-		if !ok {
-			http.NotFound(response, request)
-			return
-		}
-	}
-	page, err := template.ParseFS(webFiles, "web/"+name, "web/topbar.html")
-	if err != nil {
-		http.Error(response, "embedded UI template is invalid", http.StatusInternalServerError)
+		renderPage(response, http.StatusOK, "processes.html", struct {
+			pageHeader
+			Processes []webview.ProcessSummary
+		}{pageHeader{s.brand, s.instructionsURL}, s.processes.Summaries()})
 		return
 	}
+	renderPage(response, http.StatusOK, "index.html", s.dashboardPage())
+}
+
+func (s *Server) dashboardPage() dashboardPage {
 	var historyQueryURL string
 	if linker, ok := s.processRunStore.(runstore.QueryLinker); ok {
 		historyQueryURL = linker.QueryURL()
 	}
-	var rendered bytes.Buffer
-	if err := page.ExecuteTemplate(&rendered, name, struct {
-		Brand           string
-		InstructionsURL string
-		HistoryQueryURL string
-		Processes       []webview.ProcessSummary
-	}{
-		Brand:           s.brand,
-		InstructionsURL: s.instructionsURL,
+	return dashboardPage{
+		pageHeader:      pageHeader{s.brand, s.instructionsURL},
 		HistoryQueryURL: historyQueryURL,
-		Processes:       s.processes.Summaries(),
-	}); err != nil {
-		http.Error(response, "embedded UI template is invalid", http.StatusInternalServerError)
-		return
 	}
-	response.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = response.Write(rendered.Bytes())
 }
 
-func (s *Server) handleProcess(response http.ResponseWriter, request *http.Request) {
-	registered, ok := s.processes.Lookup(request.PathValue("id"))
+func (s *Server) handleProcessPage(response http.ResponseWriter, request *http.Request) {
+	id := request.PathValue("id")
+	process, ok := s.processes.Lookup(id)
 	if !ok {
 		http.NotFound(response, request)
 		return
 	}
-	group := registered.Group
-	definition := group.Processes[0].Definition
-	variants := make([]webview.WorkflowProcess, 0, len(group.Processes))
-	for _, process := range group.Processes {
-		processDefinition := process.Definition
-		variant := webview.WorkflowProcess{
-			ID: processDefinition.ID, Name: processDefinition.Name,
-			Description: processDefinition.Description,
-			Preamble:    processDefinition.InputPreamble, SubmitLabel: processDefinition.InputSubmitLabel,
-			Inputs: process.Inputs,
+	page := processPage{
+		pageHeader: pageHeader{s.brand, s.instructionsURL},
+		Process:    process,
+	}
+	var plan processrun.RunPlan
+	var actionErr error
+	if request.Method == http.MethodPost {
+		if !readPageForm(response, request) {
+			return
 		}
-		if processDefinition.Notice != nil {
-			variant.NoticeTitle = processDefinition.Notice.Title
-			variant.Notice = processDefinition.Notice.Message
+		switch request.PostForm.Get("action") {
+		case "prepare":
+			page.Inputs = make(map[string]string, len(process.Inputs))
+			for _, input := range process.Inputs {
+				page.Inputs[input.ID] = strings.TrimSpace(request.PostForm.Get(input.ID))
+			}
+			encoded, err := json.Marshal(page.Inputs)
+			if err != nil {
+				http.Error(response, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			plan, actionErr = s.runs.Prepare(request.Context(), id, encoded)
+		case "start":
+			start := webview.ReleaseStartRequest{
+				PlanDigest: request.PostForm.Get("digest"), Confirmed: request.PostForm.Get("confirmed") == "yes",
+			}
+			recordID, err := s.runs.Start(request.Context(), id, start)
+			if err == nil {
+				http.Redirect(response, request, fmt.Sprintf("/releases/%d", recordID), http.StatusSeeOther)
+				return
+			}
+			actionErr = err
+			plan, _ = s.runs.Current(id)
+		default:
+			http.Error(response, "unknown release action", http.StatusBadRequest)
+			return
 		}
-		variants = append(variants, variant)
+	} else {
+		plan, _ = s.runs.Current(id)
 	}
-	detail := webview.ProcessDetail{
-		ID: registered.Definition.ID, Name: group.Identity.Name, Mark: group.Identity.Mark,
-		Description: group.Identity.Description, DocumentationURL: group.Identity.DocumentationURL,
-		Workflow: webview.WorkflowDetail{
-			Heading: definition.InputPreamble, SubmitLabel: definition.InputSubmitLabel,
-			Variants: variants,
-		},
+	page.Preflight, _ = s.runs.Preflight(request.Context(), id)
+	page.RunPlan = plan
+	page.Progress = summarizeProgress(plan.Graph)
+	status := http.StatusOK
+	if actionErr != nil {
+		status = processRunErrorStatus(actionErr)
+		page.Error = actionErr.Error()
+		var runErr *processrun.Error
+		if errors.As(actionErr, &runErr) {
+			page.ErrorInput = runErr.InputID
+		}
 	}
-	writeJSON(response, http.StatusOK, detail)
+	renderPage(response, status, "process.html", page)
 }
 
-func (s *Server) handleProcessRunPreflight(
-	processID string,
-	response http.ResponseWriter,
-	request *http.Request,
-) {
-	report, ok := s.runs.Preflight(request.Context(), processID)
-	if !ok {
-		http.NotFound(response, request)
-		return
-	}
-	writeJSON(response, http.StatusOK, report)
-}
-
-func (s *Server) handleGetProcessRun(processID string, response http.ResponseWriter) {
-	result, found := s.runs.Current(processID)
-	if !found {
-		response.WriteHeader(http.StatusNoContent)
-		return
-	}
-	writeJSON(response, http.StatusOK, result)
-}
-
-func (s *Server) handlePrepareProcessRun(
-	processID string,
-	response http.ResponseWriter,
-	request *http.Request,
-) {
-	if !localserver.SameOrigin(request) {
-		writeError(response, http.StatusForbidden, "request origin does not match the release UI")
-		return
-	}
-	var encoded json.RawMessage
-	if err := decodeJSON(response, request, &encoded); err != nil {
-		writeError(response, http.StatusBadRequest, err.Error())
-		return
-	}
-	result, err := s.runs.Prepare(request.Context(), processID, encoded)
-	if err != nil {
-		writeProcessRunError(response, request, err)
-		return
-	}
-	writeJSON(response, http.StatusOK, result)
-}
-
-func (s *Server) handleStartProcessRun(
-	processID string,
-	response http.ResponseWriter,
-	request *http.Request,
-	resume bool,
-) {
-	if !localserver.SameOrigin(request) {
-		writeError(response, http.StatusForbidden, "request origin does not match the release UI")
-		return
-	}
-	var start webview.ReleaseStartRequest
-	if err := decodeJSON(response, request, &start); err != nil {
-		writeError(response, http.StatusBadRequest, err.Error())
-		return
-	}
-	execute := s.runs.Start
-	if resume {
-		execute = s.runs.Resume
-	}
-	id, err := execute(request.Context(), processID, start)
-	if err != nil {
-		writeProcessRunError(response, request, err)
-		return
-	}
-	writeJSON(response, http.StatusAccepted, map[string]string{
-		"status": "external action started", "href": fmt.Sprintf("/releases/%d", id),
-	})
-}
-
-func (s *Server) handleDashboard(response http.ResponseWriter, request *http.Request) {
-	writeJSON(response, http.StatusOK, s.history.Dashboard(request.Context()))
-}
-
-func (s *Server) handleReleaseView(response http.ResponseWriter, request *http.Request) {
+func (s *Server) handleReleasePage(response http.ResponseWriter, request *http.Request) {
 	id, ok := releaseRecordID(response, request)
-	if !ok {
+	if !ok || (request.Method == http.MethodPost && !readPageForm(response, request)) {
 		return
 	}
 	view, err := s.history.View(request.Context(), id)
 	if err != nil {
-		writeProcessRunError(response, request, err)
+		http.Error(response, err.Error(), processRunErrorStatus(err))
 		return
 	}
-	writeJSON(response, http.StatusOK, view)
+	page := releasePage{
+		pageHeader: pageHeader{s.brand, s.instructionsURL},
+		Release:    view,
+		Progress:   releaseProgress(view),
+	}
+	status := http.StatusOK
+	if request.Method == http.MethodPost {
+		revision, err := strconv.Atoi(request.PostForm.Get("revision"))
+		switch {
+		case !view.CanResume:
+			page.Error, status = "This release is not available to resume.", http.StatusConflict
+		case err != nil || revision <= 0:
+			page.Error, status = "A reviewed release revision is required.", http.StatusBadRequest
+		default:
+			start := webview.ReleaseStartRequest{
+				PlanDigest: request.PostForm.Get("digest"), Confirmed: request.PostForm.Get("confirmed") == "yes",
+				Revision: revision, RecordID: id,
+			}
+			recordID, err := s.runs.Resume(request.Context(), view.Record.View.ProcessID, start)
+			if err == nil {
+				http.Redirect(response, request, fmt.Sprintf("/releases/%d", recordID), http.StatusSeeOther)
+				return
+			}
+			page.Error, status = err.Error(), processRunErrorStatus(err)
+		}
+	}
+	if request.URL.Query().Get("snapshot") == "1" {
+		snapshot, err := s.history.Snapshot(request.Context(), id)
+		if err != nil {
+			page.SnapshotError = err.Error()
+			if status == http.StatusOK {
+				status = processRunErrorStatus(err)
+			}
+		} else {
+			page.Snapshot = &snapshot
+		}
+	}
+	renderPage(response, status, "release.html", page)
 }
 
 func (s *Server) handleReleaseEvents(response http.ResponseWriter, request *http.Request) {
@@ -379,25 +284,54 @@ func (s *Server) handleReleaseEvents(response http.ResponseWriter, request *http
 	if !ok {
 		return
 	}
-	runner, live := s.runs.ReleaseRunner(id)
-	if !live {
-		writeError(response, http.StatusConflict, "this release is not running on this server")
+	flusher, ok := response.(http.Flusher)
+	if !ok {
+		http.Error(response, "streaming is unsupported", http.StatusInternalServerError)
 		return
 	}
-	streamRunnerEvents(response, request, runner)
+	ctx := request.Context()
+	response.Header().Set("Content-Type", "text/event-stream")
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+
+	var last string
+	for {
+		view, err := s.history.View(ctx, id)
+		if err != nil {
+			if ctx.Err() == nil {
+				writeReleaseEvent(response, flusher, "progress-error", err.Error())
+			}
+			return
+		}
+		var rendered bytes.Buffer
+		if err := pages.ExecuteTemplate(&rendered, "release-progress", releasePage{
+			Release: view, Progress: releaseProgress(view),
+		}); err != nil {
+			writeReleaseEvent(response, flusher, "progress-error", err.Error())
+			return
+		}
+		html := rendered.String()
+		if html != last && !writeReleaseEvent(response, flusher, "progress", html) {
+			return
+		}
+		last = html
+		if view.Record.View.Status != runstore.StatusRunning {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
-func (s *Server) handleReleaseSnapshot(response http.ResponseWriter, request *http.Request) {
-	id, ok := releaseRecordID(response, request)
-	if !ok {
-		return
-	}
-	snapshot, err := s.history.Snapshot(request.Context(), id)
-	if err != nil {
-		writeProcessRunError(response, request, err)
-		return
-	}
-	writeJSON(response, http.StatusOK, snapshot)
+func (s *Server) handleDashboard(response http.ResponseWriter, request *http.Request) {
+	page := s.dashboardPage()
+	dashboard := s.history.Dashboard(request.Context())
+	page.DashboardResponse = &dashboard
+	response.Header().Set("Cache-Control", "no-store")
+	renderPage(response, http.StatusOK, "dashboard-lists", page)
 }
 
 func (s *Server) handleExportRelease(response http.ResponseWriter, request *http.Request) {
@@ -433,18 +367,6 @@ func (s *Server) handleImportRelease(response http.ResponseWriter, request *http
 		return
 	}
 	writeJSON(response, http.StatusOK, updated)
-}
-
-func (s *Server) handleState(response http.ResponseWriter, _ *http.Request, bound processRequest) {
-	writeJSON(response, http.StatusOK, bound.runner.Snapshot())
-}
-
-func (s *Server) handleEvents(response http.ResponseWriter, request *http.Request, bound processRequest) {
-	if !bound.prepared {
-		writeError(response, http.StatusConflict, "prepare a release before subscribing")
-		return
-	}
-	streamRunnerEvents(response, request, bound.runner)
 }
 
 // ListenAndServe runs the release UI on a loopback address until ctx is canceled or the HTTP
@@ -508,55 +430,12 @@ func ListenAndServe(ctx context.Context, address string, ready func(string), opt
 	return errors.Join(serveErr, ui.runs.Shutdown(shutdownCtx))
 }
 
-func streamRunnerEvents(response http.ResponseWriter, request *http.Request, runner *coordinator.StepRunner) {
-	flusher, ok := response.(http.Flusher)
-	if !ok {
-		writeError(response, http.StatusInternalServerError, "streaming is unsupported")
-		return
-	}
-	initial, updates, unsubscribe := runner.Subscribe(64)
-	defer unsubscribe()
-	response.Header().Set("Content-Type", "text/event-stream")
-	response.Header().Set("Cache-Control", "no-cache")
-	response.Header().Set("X-Accel-Buffering", "no")
-	if err := writeServerEvent(response, initial); err != nil {
-		return
+func writeReleaseEvent(response http.ResponseWriter, flusher http.Flusher, event, data string) bool {
+	if _, err := fmt.Fprintf(response, "event: %s\ndata: %s\n\n", event, strings.ReplaceAll(strings.ReplaceAll(data, "\r", ""), "\n", "\ndata: ")); err != nil {
+		return false
 	}
 	flusher.Flush()
-	keepAlive := time.NewTicker(15 * time.Second)
-	defer keepAlive.Stop()
-	for {
-		select {
-		case <-request.Context().Done():
-			return
-		case snapshot, ok := <-updates:
-			if !ok {
-				return
-			}
-			if err := writeServerEvent(response, snapshot); err != nil {
-				return
-			}
-			flusher.Flush()
-		case <-keepAlive.C:
-			if _, err := io.WriteString(response, ": keep-alive\n\n"); err != nil {
-				return
-			}
-			flusher.Flush()
-		}
-	}
-}
-
-func writeServerEvent(writer io.Writer, snapshot coordinator.Snapshot) error {
-	data, err := json.Marshal(snapshot)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(writer, "id: %d\nevent: state\ndata: %s\n\n", snapshot.Sequence, data)
-	return err
-}
-
-func decodeJSON(response http.ResponseWriter, request *http.Request, target any) error {
-	return decodeJSONLimit(response, request, target, 64<<10)
+	return true
 }
 
 func decodeJSONLimit(response http.ResponseWriter, request *http.Request, target any, limit int64) error {
@@ -583,34 +462,42 @@ func writeError(response http.ResponseWriter, status int, message string) {
 }
 
 func writeProcessRunError(response http.ResponseWriter, request *http.Request, err error) {
-	var runErr *processrun.Error
-	if !errors.As(err, &runErr) {
-		writeError(response, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if runErr.Kind == processrun.ErrorNotFound {
+	status := processRunErrorStatus(err)
+	if status == http.StatusNotFound {
 		http.NotFound(response, request)
 		return
 	}
-	status := http.StatusInternalServerError
-	switch runErr.Kind {
-	case processrun.ErrorInvalid:
-		result := map[string]string{
-			"error": err.Error(), "kind": "input",
-		}
-		if runErr.InputID != "" {
-			result["inputId"] = runErr.InputID
-		}
-		writeJSON(response, http.StatusBadRequest, result)
+	if status != http.StatusBadRequest {
+		writeError(response, status, err.Error())
 		return
-	case processrun.ErrorConflict:
-		status = http.StatusConflict
-	case processrun.ErrorPrecondition:
-		status = http.StatusPreconditionFailed
-	case processrun.ErrorStore:
-		status = http.StatusBadGateway
 	}
-	writeError(response, status, err.Error())
+	var runErr *processrun.Error
+	result := map[string]string{"error": err.Error(), "kind": "input"}
+	if errors.As(err, &runErr) && runErr.InputID != "" {
+		result["inputId"] = runErr.InputID
+	}
+	writeJSON(response, status, result)
+}
+
+func processRunErrorStatus(err error) int {
+	var runErr *processrun.Error
+	if !errors.As(err, &runErr) {
+		return http.StatusInternalServerError
+	}
+	switch runErr.Kind {
+	case processrun.ErrorNotFound:
+		return http.StatusNotFound
+	case processrun.ErrorInvalid:
+		return http.StatusBadRequest
+	case processrun.ErrorConflict:
+		return http.StatusConflict
+	case processrun.ErrorPrecondition:
+		return http.StatusPreconditionFailed
+	case processrun.ErrorStore:
+		return http.StatusBadGateway
+	default:
+		return http.StatusInternalServerError
+	}
 }
 
 func releaseRecordID(response http.ResponseWriter, request *http.Request) (int, bool) {

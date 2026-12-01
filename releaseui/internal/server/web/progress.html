@@ -1,0 +1,77 @@
+{{define "workflow-error"}}
+<p id="workflow-error" class="input-error" role="alert" hidden></p>
+{{end}}
+
+{{define "step-filter"}}
+<label class="step-filter"><input type="checkbox" autocomplete="off"> Show successful steps</label>
+{{end}}
+
+{{define "steps"}}
+{{if .CheckpointError}}
+<p class="input-error" role="alert">Checkpoint not saved. Recovery may use an older checkpoint. {{.CheckpointError}}</p>
+{{end}}
+{{if .Error}}<p class="input-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Steps}}
+<ol class="step-list" aria-label="Release workflow steps">
+  {{range .Steps}}
+  {{$status := printf "%s" .Status}}
+  <li class="step-card" id="step-{{index $.StepIDs .Name}}" data-status="{{$status}}">
+    <div class="step-card-head">
+      <h3 class="step-title">{{.Name}}</h3>
+      <span class="status-badge" data-status="{{$status}}">{{statusText $status}}</span>
+    </div>
+    {{if .DependsOn}}
+    <p class="step-dependencies">Requires: {{range $i, $name := .DependsOn}}{{if $i}}, {{end}}{{with index $.StepIDs $name}}<a href="#step-{{.}}">{{$name}}</a>{{else}}{{$name}}{{end}}{{end}}</p>
+    {{end}}
+    {{if .Error}}<p class="step-error">{{.Error}}</p>{{end}}
+    {{with .Progress}}
+    <div class="step-live-progress">
+      <strong class="step-progress-summary">{{if or (eq $status "saved") (eq $status "stale")}}Last reported: {{end}}{{or .Summary "Working"}}</strong>
+      {{if .Detail}}<p class="step-progress-detail">{{.Detail}}</p>{{end}}
+      {{if gt .Total 0}}<progress aria-label="Step progress" value="{{.Completed}}" max="{{.Total}}"></progress>{{end}}
+      {{if .RunURL}}<a class="step-run-link" href="{{.RunURL}}" target="_blank" rel="noreferrer">Open external run</a>{{end}}
+    </div>
+    {{end}}
+  </li>
+  {{end}}
+</ol>
+{{end}}
+{{end}}
+
+{{define "release-progress"}}
+<div id="release-progress" {{if eq .Release.Record.View.Status "running"}}data-events="/releases/{{.Release.Record.ID}}/events"{{end}}>
+  {{$view := .Release.Record.View}}
+  <p>
+    <span class="status-badge" data-status="{{.Release.Status}}">{{statusText .Release.Status}}</span>
+    {{if .Release.Live}}Live progress · {{end}}Last published <time datetime="{{$view.UpdatedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{$view.UpdatedAt.UTC.Format "2006-01-02 15:04:05 UTC"}}</time>
+  </p>
+  {{if eq .Release.Status "stale"}}
+  <p class="execution-warning">No heartbeat has been saved for at least a minute. External work may still be running.</p>
+  {{else if eq .Release.Status "saved"}}
+  <p class="execution-warning">The release runner stopped. External work may still be running.</p>
+  {{end}}
+  {{if .Progress.Steps}}
+  <div class="progress-summary">
+    <strong>{{.Progress.Complete}} / {{len .Progress.Steps}} complete</strong>
+    <progress aria-label="Completed steps" value="{{.Progress.Complete}}" max="{{len .Progress.Steps}}"></progress>
+  </div>
+  {{end}}
+  {{template "steps" .Progress}}
+  {{if .Release.CanResume}}
+  <form class="execution-controls" method="post" action="/releases/{{.Release.Record.ID}}">
+    <h3>Resume saved release</h3>
+    <p class="execution-warning">Resuming loads the saved checkpoint and may perform external actions.</p>
+    <input type="hidden" name="digest" value="{{$view.Digest}}">
+    <input type="hidden" name="revision" value="{{.Release.Record.Revision}}">
+    <label><input type="checkbox" name="confirmed" value="yes" required> I reviewed this release and authorize resuming it.</label>
+    <button class="button button-danger">Resume release</button>
+  </form>
+  {{else if .Release.Record.Closed}}
+  <p class="execution-warning release-resume-note">This tracking item is closed. Closed releases cannot be resumed.</p>
+  {{else if and (not .Release.Live) (eq .Release.Status "running")}}
+  <p class="execution-warning release-resume-note">This release is reserved by a runner. Resume is available once its updates become stale, if its process is configured here.</p>
+  {{else if or (eq .Release.Status "saved") (eq .Release.Status "stale")}}
+  <p class="execution-warning release-resume-note">Resuming requires the matching release process to be configured here.</p>
+  {{end}}
+</div>
+{{end}}

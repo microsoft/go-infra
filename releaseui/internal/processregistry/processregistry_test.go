@@ -75,9 +75,6 @@ func TestRegistryIndexesProcessesAndGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page, ok := registry.Page("/processes/one"); !ok || page != "process.html" {
-		t.Fatalf("page = %q, ok = %v", page, ok)
-	}
 	process, ok := registry.Lookup("two")
 	if !ok || process.Definition.Name != "two" {
 		t.Fatalf("process = %#v, ok = %v", process, ok)

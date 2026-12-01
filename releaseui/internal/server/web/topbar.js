@@ -1,6 +1,7 @@
 "use strict";
 
 (() => {
+  // Poll the local server's health endpoint to update the connection badge.
   const heartbeatInterval = 5000;
   const heartbeatTimeout = 4000;
   const badge = document.getElementById("server-connection");
@@ -24,6 +25,7 @@
       show(false);
     } finally {
       clearTimeout(timer);
+      // Schedule after completion so health requests never overlap.
       setTimeout(heartbeat, heartbeatInterval);
     }
   }
