@@ -184,7 +184,7 @@ func (p *testProcess) Definition() contract.ProcessDefinition {
 		InputSubmitLabel: "Prepare release",
 		Notice: &contract.Notice{
 			Title:   "Test release is locked to dev/.",
-			Message: "Current main is built normally, but publication is isolated under the dev/ prefix.",
+			Message: "This queues an official build that can use build agents and signing resources. It publishes only to dev/.",
 		},
 	}
 }
