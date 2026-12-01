@@ -22,9 +22,11 @@ import (
 
 const (
 	dashboardActiveLimit  = 50
-	dashboardRecentLimit  = 10
 	staleHeartbeatTimeout = time.Minute
 )
+
+// DashboardRecentLimit is the maximum number of closed records requested for dashboard history.
+const DashboardRecentLimit = 10
 
 // History reads published views. Checkpoint export and repair are explicit administrative actions.
 type History struct {
@@ -38,7 +40,7 @@ func (h *History) Dashboard(ctx context.Context) webview.DashboardResponse {
 		Recent:  []webview.ReleaseSummary{},
 	}
 	active, activeErr := h.reader.QueryViews(ctx, false, dashboardActiveLimit)
-	recent, recentErr := h.reader.QueryViews(ctx, true, dashboardRecentLimit)
+	recent, recentErr := h.reader.QueryViews(ctx, true, DashboardRecentLimit)
 	addTrackingError(&result, errors.Join(activeErr, recentErr))
 	for _, record := range append(active, recent...) {
 		if err := runstore.ValidateViewRecord(record); err != nil {
@@ -54,11 +56,18 @@ func (h *History) Dashboard(ctx context.Context) webview.DashboardResponse {
 		}
 		addDashboardRelease(&result, summary)
 	}
+	closedRecords := len(recent)
 	for _, releases := range [][]webview.ReleaseSummary{result.Ongoing, result.Recent} {
+		for _, release := range releases {
+			if release.Closed && release.Issue != nil {
+				closedRecords++
+			}
+		}
 		sort.SliceStable(releases, func(i, j int) bool {
 			return releases[i].UpdatedAt.After(releases[j].UpdatedAt)
 		})
 	}
+	result.RecentLimitReached = closedRecords >= DashboardRecentLimit
 	return result
 }
 

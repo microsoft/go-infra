@@ -164,6 +164,7 @@ func (s *Server) dashboardPage() dashboardPage {
 	return dashboardPage{
 		pageHeader:      pageHeader{s.brand, s.instructionsURL},
 		HistoryQueryURL: historyQueryURL,
+		HistoryRows:     processrun.DashboardRecentLimit,
 	}
 }
 

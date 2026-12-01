@@ -264,6 +264,8 @@ input[aria-invalid="true"] { border-color: var(--red); box-shadow: 0 0 0 3px rgb
 .section-heading h2 { margin: 0; font-size: 23px; letter-spacing: 0; }
 .section-heading p:not(.eyebrow) { margin: 7px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .release-list { display: grid; gap: 10px; }
+.recent-history-limit { margin-top: 16px; }
+.recent-history-limit a { color: inherit; }
 .release-empty { padding: 23px; border: 1px dashed var(--border); border-radius: 14px; color: var(--muted); background: rgb(5 16 29 / 32%); font-size: 14px; text-align: center; }
 .loading-card { display: grid; place-items: center; min-height: 80px; animation: gentle-pulse 1.6s ease-in-out infinite; }
 .release-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: rgb(6 18 32 / 58%); }

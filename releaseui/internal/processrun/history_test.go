@@ -148,6 +148,30 @@ func TestDashboardGroupsByRunAndTrackingState(t *testing.T) {
 	}
 }
 
+func TestDashboardRecentLimitCountsClosedRecordsBeforeGrouping(t *testing.T) {
+	manager, store, _, _, cancel := publishedTestManager(t, nil)
+	defer cancel()
+	reader := new(dashboardTestReader)
+	for i := range DashboardRecentLimit - 1 {
+		view := store.view.Clone()
+		if i != 0 {
+			view.Status = runstore.StatusSucceeded
+		}
+		reader.recent = append(reader.recent, &runstore.ViewRecord{ID: i + 1, Revision: 1, Closed: true, View: view})
+	}
+	history := manager.History()
+	history.reader = reader
+	if dashboard := history.Dashboard(t.Context()); dashboard.RecentLimitReached {
+		t.Fatal("partial history reported the limit was reached")
+	}
+	reader.queryErr = &runstore.RecordError{
+		ID: DashboardRecentLimit, Closed: true, Err: errors.New("unreadable published view"),
+	}
+	if dashboard := history.Dashboard(t.Context()); !dashboard.RecentLimitReached || len(dashboard.Recent) != DashboardRecentLimit-2 {
+		t.Fatalf("expected the query limit to be reached with fewer visible history rows: %#v", dashboard)
+	}
+}
+
 func TestDashboardListsNewestFirst(t *testing.T) {
 	manager, store, _, _, cancel := publishedTestManager(t, nil)
 	defer cancel()

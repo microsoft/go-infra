@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/microsoft/go-infra/releaseui/coordinator"
+	"github.com/microsoft/go-infra/releaseui/internal/processrun"
 	"github.com/microsoft/go-infra/releaseui/runstore"
 )
 
@@ -268,6 +269,14 @@ func TestDashboardHistoryQueryLink(t *testing.T) {
 			if !strings.Contains(history, "Loading recent history") {
 				t.Error("recent history is missing its loading placeholder")
 			}
+			if got := strings.Count(history, `class="release-empty loading-card"`); got != processrun.DashboardRecentLimit {
+				t.Errorf("history placeholder rows = %d, want %d", got, processrun.DashboardRecentLimit)
+			}
+			_, ongoing, _ := strings.Cut(string(body), `<div id="ongoing-releases"`)
+			ongoing, _, _ = strings.Cut(ongoing, "</section>")
+			if got := strings.Count(ongoing, `class="release-empty loading-card"`); got != 5 {
+				t.Errorf("ongoing placeholder rows = %d, want 5", got)
+			}
 			wantLinks := 0
 			if test.want {
 				wantLinks = 1
@@ -279,6 +288,23 @@ func TestDashboardHistoryQueryLink(t *testing.T) {
 				t.Errorf("query label present = %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+func TestDashboardFragmentShowsQueryFooterAtLimit(t *testing.T) {
+	store := queryLinkedProcessRunStore{newMemoryProcessRunStore()}
+	ui := newTestUI(t, WithReleaseRunStore(store))
+	for i := range processrun.DashboardRecentLimit {
+		run := testProcessRun(t)
+		run.Started = true
+		if i != 0 {
+			run.Complete, run.Result = true, string(runstore.StatusSucceeded)
+		}
+		seedReleaseRecord(store.memoryProcessRunStore, testReleaseRunRecord(i+1, run, true, time.Now()))
+	}
+	body := getReleasePage(t, ui, "/dashboard")
+	if !strings.Contains(body, `id="recent-history-limit"`) || strings.Count(body, "https://example.test/query?") != 2 {
+		t.Fatal("capped dashboard should render both query links")
 	}
 }
 

@@ -43,6 +43,9 @@ type DashboardResponse struct {
 	// Recent contains finished releases with closed tracking items.
 	Recent []ReleaseSummary `json:"recent"`
 
+	// RecentLimitReached indicates that the closed-record query reached its limit before grouping.
+	RecentLimitReached bool `json:"recentLimitReached"`
+
 	// TrackingError reports a failure to load one or more durable release records.
 	TrackingError string `json:"trackingError,omitempty"`
 }

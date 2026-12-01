@@ -26,6 +26,7 @@ type pageHeader struct {
 type dashboardPage struct {
 	pageHeader
 	HistoryQueryURL string
+	HistoryRows     int
 	*webview.DashboardResponse
 }
 
