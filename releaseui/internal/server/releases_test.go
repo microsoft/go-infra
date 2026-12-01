@@ -92,6 +92,7 @@ func TestOpenReleaseByIDOutsideRecentHistory(t *testing.T) {
 	}
 	if form := getReleasePage(t, ui, "/releases/open"); !strings.Contains(form, `action="/releases/open" method="get"`) ||
 		!strings.Contains(form, `name="id"`) {
+
 		t.Fatal("Open by ID page is missing the work item ID form")
 	}
 
@@ -106,6 +107,7 @@ func TestOpenReleaseByIDOutsideRecentHistory(t *testing.T) {
 	}
 	if response.StatusCode != http.StatusOK || response.Request.URL.Path != "/releases/42" ||
 		!strings.Contains(string(body), "Run example") {
+
 		t.Fatalf("opening ID 42 returned %d at %s, body = %s", response.StatusCode, response.Request.URL.Path, body)
 	}
 }
@@ -125,6 +127,7 @@ func TestOpenReleaseByIDRejectsInvalidInput(t *testing.T) {
 			}
 			if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), `aria-invalid="true"`) ||
 				!strings.Contains(string(body), `value="`+id+`"`) {
+
 				t.Fatalf("invalid ID returned %d, body = %s", response.StatusCode, body)
 			}
 		})
