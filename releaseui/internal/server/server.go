@@ -137,6 +137,7 @@ func (s *Server) Handler() http.Handler {
 		response.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /dashboard", s.handleDashboard)
+	mux.HandleFunc("GET /releases/open", s.handleOpenRelease)
 	mux.HandleFunc("GET /releases/{id}", s.handleReleasePage)
 	mux.HandleFunc("POST /releases/{id}", s.handleReleasePage)
 	mux.HandleFunc("GET /releases/{id}/events", s.handleReleaseEvents)
@@ -228,6 +229,26 @@ func (s *Server) handleProcessPage(response http.ResponseWriter, request *http.R
 		}
 	}
 	renderPage(response, status, "process.html", page)
+}
+
+func (s *Server) handleOpenRelease(response http.ResponseWriter, request *http.Request) {
+	page := struct {
+		pageHeader
+		ID      string
+		Invalid bool
+	}{pageHeader: pageHeader{s.brand, s.instructionsURL}}
+	status := http.StatusOK
+	query := request.URL.Query()
+	if query.Has("id") {
+		page.ID = strings.TrimSpace(query.Get("id"))
+		if id, err := strconv.Atoi(page.ID); err == nil && id > 0 {
+			http.Redirect(response, request, fmt.Sprintf("/releases/%d", id), http.StatusSeeOther)
+			return
+		}
+		page.Invalid = true
+		status = http.StatusBadRequest
+	}
+	renderPage(response, status, "open-release.html", page)
 }
 
 func (s *Server) handleReleasePage(response http.ResponseWriter, request *http.Request) {

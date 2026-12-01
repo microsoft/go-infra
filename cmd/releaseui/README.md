@@ -37,6 +37,7 @@ Close the item manually in Azure DevOps when you're done tracking the release.
 Closing it does not cancel the build or workflow.
 Add your notes as work-item comments rather than editing the managed description.
 Use **Query** in **Recent history** to find older tracking items.
+If you already have the work item ID, select **Open by ID** in the top bar.
 
 ## Resume an interrupted release
 

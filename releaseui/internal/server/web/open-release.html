@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Open by ID · {{if .Brand}}{{.Brand}} {{end}}Release UI</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body data-brand="{{.Brand}}">
+{{template "topbar" .}}
+
+  <main class="dashboard-main">
+    <section class="hero dashboard-hero">
+      <div>
+        <h1>Open by ID</h1>
+      </div>
+    </section>
+    <form class="panel open-release-form" action="/releases/open" method="get">
+      <div>
+        <label for="work-item-id">Work item ID</label>
+        <input id="work-item-id" name="id" inputmode="numeric" value="{{.ID}}" autocomplete="off" required autofocus
+          {{if .Invalid}}aria-invalid="true" aria-describedby="work-item-error"{{end}}>
+        {{if .Invalid}}<p id="work-item-error" class="field-error" role="alert">Enter a positive whole number for the work item ID.</p>{{end}}
+      </div>
+      <button class="button button-primary" type="submit">Open release</button>
+    </form>
+  </main>
+</body>
+</html>

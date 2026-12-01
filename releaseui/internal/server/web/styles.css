@@ -257,6 +257,7 @@ input[aria-invalid="true"] { border-color: var(--red); box-shadow: 0 0 0 3px rgb
 
 /* Release dashboard */
 .dashboard-main { width: min(1260px, 100%); }
+.open-release-form { display: grid; gap: 16px; max-width: 360px; padding: 25px; justify-items: start; }
 .dashboard-hero { align-items: center; padding-bottom: 52px; }
 .dashboard-section { margin-bottom: 26px; padding: 26px; border: 1px solid var(--border); border-radius: 22px; background: linear-gradient(155deg, rgb(17 34 56 / 92%), rgb(9 23 39 / 96%)); box-shadow: var(--shadow); }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 20px; }
