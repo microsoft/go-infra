@@ -53,7 +53,7 @@ func (h *History) Dashboard(ctx context.Context) webview.DashboardResponse {
 		summary := webview.ReleaseSummary{
 			Name: view.Name, Mark: view.Mark, Mode: view.Detail,
 			Status: status, SavedStatus: string(view.Status), UpdatedAt: view.UpdatedAt,
-			RunURL: view.RunURL, RecordID: record.ID, RecordURL: record.URL,
+			RecordID: record.ID, RecordURL: record.URL,
 			Closed: record.Closed, Href: releaseViewPath(record.ID),
 		}
 		addDashboardRelease(&result, summary)

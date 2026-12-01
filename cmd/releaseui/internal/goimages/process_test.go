@@ -243,7 +243,7 @@ func testSnapshot(t *testing.T, run contract.Run) *contract.StateSnapshot {
 	return snapshot
 }
 
-func TestTestReleaseViewLinksToItsPipelineRun(t *testing.T) {
+func TestWaitStepLinksToItsPipelineRunWithoutPolledProgress(t *testing.T) {
 	process := NewProcess(fakeProcessService{}).Processes()[2]
 	savedSnapshot, err := process.Prepare(context.Background(), nil)
 	if err != nil {
@@ -252,13 +252,6 @@ func TestTestReleaseViewLinksToItsPipelineRun(t *testing.T) {
 	input, state, err := decodeGoImagesSnapshot(savedSnapshot)
 	if err != nil {
 		t.Fatal(err)
-	}
-	run, err := process.Load(savedSnapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if run.TakeView().RunURL != "" {
-		t.Fatal("a release without a build ID has a pipeline link")
 	}
 	state.Workflow.VerifiedMirroredCommit = state.Document.Input.SourceVersion
 	state.Workflow.QueueAttempted = true
@@ -276,9 +269,21 @@ func TestTestReleaseViewLinksToItsPipelineRun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		view := run.TakeView()
-		if !view.Test || view.RunURL != "https://dev.azure.com/dnceng/internal/_build/results?buildId=888" {
-			t.Fatalf("test release view = %#v", view)
+		steps, err := run.Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner, err := coordinator.NewStepRunner(steps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := runner.ExecuteWithCallbacks(t.Context(), steps, coordinator.ExecutionCallbacks{}); err != nil {
+			t.Fatal(err)
+		}
+		graph := runner.Snapshot()
+		wait := graph.Steps[len(graph.Steps)-1]
+		if wait.Progress == nil || wait.Progress.RunURL != "https://dev.azure.com/dnceng/internal/_build/results?buildId=888" {
+			t.Fatalf("wait step progress = %#v", wait.Progress)
 		}
 	}
 }

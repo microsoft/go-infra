@@ -142,16 +142,6 @@ function createReleaseCard(release) {
 
   const actions = document.createElement("div");
   actions.className = "release-card-actions";
-  if (release.runUrl) {
-    const runLink = document.createElement("a");
-    runLink.className = "button button-secondary compact-button";
-    runLink.dataset.focusKey = `${focusKey}-run`;
-    runLink.href = release.runUrl;
-    runLink.target = "_blank";
-    runLink.rel = "noreferrer";
-    runLink.textContent = "Open release run";
-    actions.append(runLink);
-  }
   if (release.recordId && release.recordUrl) {
     const recordLink = document.createElement("a");
     recordLink.className = "button button-secondary compact-button";

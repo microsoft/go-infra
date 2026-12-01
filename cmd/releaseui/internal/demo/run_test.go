@@ -65,7 +65,7 @@ func TestRunParallelProgress(t *testing.T) {
 		if view.Summary != "Ready" || !reflect.DeepEqual(plan, run.Plan()) {
 			t.Fatal("execution changed an earlier view or plan")
 		}
-		if view := run.TakeView(); !view.Test || view.RunURL != "" || view.Summary != "The number is 2.500000, an estimate of e" {
+		if view := run.TakeView(); !view.Test || view.Summary != "The number is 2.500000, an estimate of e" {
 			t.Fatalf("completed view = %#v", view)
 		}
 	})

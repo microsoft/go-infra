@@ -75,7 +75,7 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 	run := testReleaseRun()
 	view := testPublishedView(run)
-	view.Test, view.RunURL = true, "https://example.invalid/runs/888"
+	view.Test = true
 	plan := &contract.Plan{Subtitle: "Run example", Facts: []contract.PlanFact{{Label: "Value", Value: "fixed"}}}
 	view.Plan = plan
 	record, err := store.Create(context.Background(), "Examples \u00b7 Example release", run, view)
@@ -86,15 +86,6 @@ func TestStoreRoundTrip(t *testing.T) {
 		client.created.Status != azdoworkitem.StatusRunning || !client.created.Test || record.Title != "Example test release" {
 
 		t.Fatalf("record = %#v, snapshot = %#v", record, client.created)
-	}
-	hasRunLink := false
-	for _, field := range client.created.Description.Fields {
-		if field.Label == "External run" && field.URL == view.RunURL {
-			hasRunLink = true
-		}
-	}
-	if !hasRunLink {
-		t.Fatal("work-item description omitted the external-run link")
 	}
 	run.Complete = true
 	run.Result = string(runstore.StatusSucceeded)
@@ -373,10 +364,21 @@ func TestViewReaderIgnoresUnusableExecutionPayload(t *testing.T) {
 	run := testReleaseRun()
 	view := testPublishedView(run)
 	view.ProcessID = "foreign-project"
+	const stepURL = "https://example.invalid/runs/888"
+	view.Graph.Steps[0].Progress = &coordinator.StepProgress{RunURL: stepURL}
 	payload, err := json.Marshal(struct {
-		Run  any            `json:"run"`
-		View *runstore.View `json:"view"`
-	}{Run: []string{"unknown", "execution", "format"}, View: view})
+		Run  any `json:"run"`
+		View struct {
+			*runstore.View
+			LegacyRunURL string `json:"runUrl"`
+		} `json:"view"`
+	}{
+		Run: []string{"unknown", "execution", "format"},
+		View: struct {
+			*runstore.View
+			LegacyRunURL string `json:"runUrl"`
+		}{view, "https://example.invalid/legacy-run"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +393,8 @@ func TestViewReaderIgnoresUnusableExecutionPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.View.Name != view.Name || record.View.Graph.Steps[0].Name != "Work" {
+	step := record.View.Graph.Steps[0]
+	if record.View.Name != view.Name || step.Name != "Work" || step.Progress == nil || step.Progress.RunURL != stepURL {
 		t.Fatalf("published view lost data: %#v", record)
 	}
 	if _, err := store.Get(context.Background(), 42); err == nil {

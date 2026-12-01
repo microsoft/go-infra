@@ -56,7 +56,6 @@ func (r *goInfraRun) TakeView() *contract.RunView {
 		return view
 	}
 	run := r.state.WorkflowRun
-	view.RunURL = run.URL
 	view.Summary = "GitHub workflow is queued"
 	view.Detail = fmt.Sprintf("Waiting for run %d to start", run.ID)
 	switch run.Status {
@@ -134,6 +133,13 @@ func (r *goInfraRun) Build() ([]*coordinator.Step, error) {
 		func(ctx context.Context, ctl coordinator.StepControl) error {
 			var saved WorkflowRun
 			ctl.Read(func() { saved = *r.state.WorkflowRun })
+			reportProgress := func(run WorkflowRun) {
+				ctl.ReportProgress(coordinator.StepProgress{
+					Summary: "GitHub workflow " + run.Status,
+					Detail:  fmt.Sprintf("Run %d: %s", run.ID, run.Conclusion), RunURL: run.URL,
+				})
+			}
+			reportProgress(saved)
 			if saved.Status == "completed" {
 				if saved.Conclusion == "success" {
 					return nil
@@ -148,10 +154,7 @@ func (r *goInfraRun) Build() ([]*coordinator.Step, error) {
 				if run.ID != saved.ID || run.URL != saved.URL || run.HeadSHA != saved.HeadSHA {
 					return errors.New("workflow read does not match the saved run")
 				}
-				ctl.ReportProgress(coordinator.StepProgress{
-					Summary: "GitHub workflow " + run.Status,
-					Detail:  fmt.Sprintf("Run %d: %s", run.ID, run.Conclusion), RunURL: run.URL,
-				})
+				reportProgress(run)
 				return errors.Join(r.updateWorkflowRun(ctl, run), ctx.Err())
 			})
 			if err != nil && completed.Status == "completed" && completed.Conclusion == "cancelled" {

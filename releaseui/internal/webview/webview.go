@@ -74,9 +74,6 @@ type ExecutionResponse struct {
 	// Run summarizes the release execution state.
 	Run PipelineRun `json:"run"`
 
-	// RunURL links to the external run owned by the release process.
-	RunURL string `json:"runUrl,omitempty"`
-
 	// Record identifies the durable release record after the release is confirmed.
 	Record *ReleaseRecordReference `json:"record,omitempty"`
 
@@ -115,9 +112,6 @@ type ReleaseSummary struct {
 
 	// SavedStatus preserves the last published outcome when the full view is unreadable.
 	SavedStatus string `json:"savedStatus,omitempty"`
-
-	// RunURL links to the process-owned pipeline or workflow.
-	RunURL string `json:"runUrl,omitempty"`
 
 	// Closed reports the tracking item's state independently of the run outcome.
 	Closed bool `json:"closed,omitempty"`

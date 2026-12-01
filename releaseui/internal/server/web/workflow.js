@@ -31,7 +31,6 @@
   const stepEdges = document.querySelector("#step-edges");
   const stepList = document.querySelector("#step-list");
   const executionLinks = document.querySelector("#execution-links");
-  const runLink = document.querySelector("#run-link");
   const recordLink = document.querySelector("#record-link");
   const executionControls = document.querySelector("#execution-controls");
   const executionUnavailable = document.querySelector("#execution-unavailable");
@@ -796,7 +795,7 @@
     }
     renderSavedHeartbeat();
     if (view.graph.error) showError(view.graph.error);
-    renderLinks({ runUrl: view.runUrl, record: publishedRecord });
+    renderLinks({ record: publishedRecord });
     renderSavedControls();
   }
 
@@ -887,12 +886,6 @@
   }
 
   function renderLinks(execution) {
-    runLink.hidden = !execution?.runUrl;
-    if (execution?.runUrl) {
-      runLink.href = execution.runUrl;
-    } else {
-      runLink.removeAttribute("href");
-    }
     const record = execution?.record;
     recordLink.hidden = !record?.url;
     if (record?.url) {
@@ -902,7 +895,7 @@
       recordLink.removeAttribute("href");
     }
 
-    executionLinks.hidden = runLink.hidden && recordLink.hidden;
+    executionLinks.hidden = recordLink.hidden;
   }
 
   function updateActionButtons() {

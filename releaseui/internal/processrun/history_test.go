@@ -667,7 +667,7 @@ func publishedTestManager(
 	snapshot := &contract.StateSnapshot{Input: json.RawMessage(`{}`), State: json.RawMessage(`{"saved":true}`)}
 	run := &testRun{
 		snapshot: snapshot, plan: &contract.Plan{Subtitle: "Published test"},
-		view: &contract.RunView{Test: true, RunURL: "https://example.invalid/runs/888"},
+		view: &contract.RunView{Test: true},
 	}
 	run.build = func() ([]*coordinator.Step, error) {
 		return []*coordinator.Step{coordinator.NewRootStep("Work", time.Minute, func(ctx context.Context, ctl coordinator.StepControl) error {

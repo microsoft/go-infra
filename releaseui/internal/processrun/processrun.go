@@ -252,16 +252,7 @@ func (s *Manager) Current(processID string) (webview.ProcessRunResponse[*contrac
 	if !ok {
 		return webview.ProcessRunResponse[*contract.Plan]{}, false
 	}
-	response, run, runner, found := session.captureCurrent()
-	if !found {
-		return webview.ProcessRunResponse[*contract.Plan]{}, false
-	}
-	runner.ReadState(func() {
-		if view := run.TakeView(); view != nil {
-			response.Execution.RunURL = view.RunURL
-		}
-	})
-	return response, true
+	return session.current()
 }
 
 // Prepare validates input and builds the release plan for processID.
@@ -589,7 +580,7 @@ func (s *Manager) publishedView(
 		UpdatedAt: time.Now().UTC(),
 	}
 	if view != nil {
-		published.Test, published.Detail, published.RunURL = view.Test, view.Detail, view.RunURL
+		published.Test, published.Detail = view.Test, view.Detail
 	}
 	if err := published.Validate(); err != nil {
 		return nil, err
@@ -616,13 +607,13 @@ func (s *Manager) snapshotReleaseRun(processID string, run contract.Run) (*contr
 	return snapshot, nil
 }
 
-func (s *processSession) captureCurrent() (webview.ProcessRunResponse[*contract.Plan], contract.Run, *coordinator.StepRunner, bool) {
+func (s *processSession) current() (webview.ProcessRunResponse[*contract.Plan], bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.run == nil || s.state == nil {
-		return webview.ProcessRunResponse[*contract.Plan]{}, nil, nil, false
+		return webview.ProcessRunResponse[*contract.Plan]{}, false
 	}
-	return s.responseLocked(), s.run, s.runner, true
+	return s.responseLocked(), true
 }
 
 func (s *processSession) responseLocked() webview.ProcessRunResponse[*contract.Plan] {

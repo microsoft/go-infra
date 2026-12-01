@@ -302,9 +302,9 @@ replace the displayed timestamp. Saved release pages refresh every five seconds.
 Dashboard refreshes preserve keyboard focus on a card or action that remains available.
 After a minute without a heartbeat, an executing run is labeled **Probably interrupted**.
 This label does not change the stored record or automatically resume the run.
-The page keeps the last reported step progress. It does not independently monitor or restart the
-external operation. Use a step's **Open external run** link or **Open release run** to inspect the
-provider directly.
+The page keeps the last reported step progress.
+It does not independently monitor or restart the external operation.
+Use a step's **Open external run** link to inspect the provider directly.
 
 Records remain under **Ongoing releases** until they have both a terminal outcome and a closed
 tracking item. This includes successful runs with open tracking items and unfinished runs with
@@ -345,9 +345,8 @@ The current go-images graph is a linear mirror, queue, and monitor sequence.
 During the pipeline wait step, the existing SSE stream reports whether the Azure build is queued,
 running, or complete. Build status is checked every five seconds, and the UI links to Azure DevOps
 for stage, job, and task details.
-Once an external run is known, **Open release run** links to the Azure pipeline or GitHub workflow.
-The tracking-record link remains separate. Subsequent checkpoints also include the external-run
-link in the work-item description.
+Steps that monitor an Azure pipeline or GitHub workflow link to it with **Open external run**.
+The tracking-record link remains separate.
 
 Azure Pipeline definition metadata and Azure Repos reads use the official Azure DevOps Go SDK.
 RelUI retains its existing REST transport for build retrieval, listing, and parameterized queueing.

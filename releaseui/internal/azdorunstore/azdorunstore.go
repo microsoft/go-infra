@@ -246,13 +246,8 @@ func releaseRunSnapshot(
 
 func releaseRunDescription(view *runstore.View) *azdoworkitem.DescriptionSummary {
 	fields := make([]azdoworkitem.DescriptionField, 0)
-	if view != nil {
-		if view.RunURL != "" {
-			fields = append(fields, azdoworkitem.DescriptionField{Label: "External run", Value: "Open release run", URL: view.RunURL})
-		}
-		if strings.TrimSpace(view.Detail) != "" {
-			fields = append(fields, azdoworkitem.DescriptionField{Label: "Detail", Value: view.Detail})
-		}
+	if strings.TrimSpace(view.Detail) != "" {
+		fields = append(fields, azdoworkitem.DescriptionField{Label: "Detail", Value: view.Detail})
 	}
 	if view.Plan != nil {
 		for _, fact := range view.Plan.Facts {
