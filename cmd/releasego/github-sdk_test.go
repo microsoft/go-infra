@@ -202,6 +202,7 @@ func TestGitHubCreatePatchRelease(t *testing.T) {
 						if json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body, map[string]any{
 							"tag_name": tc.wantTag, "name": tc.wantTag, "target_commitish": "main", "generate_release_notes": true,
 						}) {
+
 							t.Errorf("wrong patch release payload: %v", body)
 						}
 						created.Store(true)
