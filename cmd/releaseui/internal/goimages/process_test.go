@@ -11,6 +11,7 @@ import (
 
 	"github.com/microsoft/go-infra/releaseui/contract"
 	"github.com/microsoft/go-infra/releaseui/coordinator"
+	"github.com/microsoft/go-infra/releaseui/snapshot"
 )
 
 const processTestCommit = "0123456789abcdef0123456789abcdef01234567"
@@ -198,22 +199,22 @@ func TestProcessBuildUsesDocumentExecutionIdentity(t *testing.T) {
 func TestTestReleaseGraphConstructionDoesNotReadExternalRun(t *testing.T) {
 	service := &observingProcessService{fakeService: fakeService{status: coordinator.StepStatusCanceled}}
 	process := NewProcess(service).Processes()[2]
-	snapshot, err := process.Prepare(context.Background(), nil)
+	saved, err := process.Prepare(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, state, err := decodeGoImagesSnapshot(snapshot)
+	input, state, err := decodeGoImagesSnapshot(saved)
 	if err != nil {
 		t.Fatal(err)
 	}
 	state.Workflow.QueueAttempted = true
 	state.Workflow.VerifiedMirroredCommit = state.Document.Input.SourceVersion
 	state.Workflow.BuildID = "888"
-	snapshot, err = encodeGoImagesSnapshot(input, state)
+	saved, err = snapshot.Encode(input, state)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := process.Load(snapshot)
+	run, err := process.Load(saved)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,15 +245,15 @@ func testSnapshot(t *testing.T, run contract.Run) *contract.StateSnapshot {
 
 func TestTestReleaseViewLinksToItsPipelineRun(t *testing.T) {
 	process := NewProcess(fakeProcessService{}).Processes()[2]
-	snapshot, err := process.Prepare(context.Background(), nil)
+	savedSnapshot, err := process.Prepare(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, state, err := decodeGoImagesSnapshot(snapshot)
+	input, state, err := decodeGoImagesSnapshot(savedSnapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := process.Load(snapshot)
+	run, err := process.Load(savedSnapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,11 +268,11 @@ func TestTestReleaseViewLinksToItsPipelineRun(t *testing.T) {
 		if complete {
 			state.Workflow.Result = "succeeded"
 		}
-		snapshot, err := encodeGoImagesSnapshot(input, state)
+		saved, err := snapshot.Encode(input, state)
 		if err != nil {
 			t.Fatal(err)
 		}
-		run, err := process.Load(snapshot)
+		run, err := process.Load(saved)
 		if err != nil {
 			t.Fatal(err)
 		}

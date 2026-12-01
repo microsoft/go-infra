@@ -4,12 +4,9 @@
 package goimages
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"reflect"
 	"strconv"
 	"strings"
@@ -18,6 +15,7 @@ import (
 	"github.com/microsoft/go-infra/releaseui/contract"
 	"github.com/microsoft/go-infra/releaseui/coordinator"
 	"github.com/microsoft/go-infra/releaseui/releaseinput"
+	"github.com/microsoft/go-infra/releaseui/snapshot"
 )
 
 const (
@@ -266,7 +264,7 @@ func prepareGoImages(
 		Document:      *document, Source: source, RollbackSource: rollbackSource,
 		Workflow: *workflowState, UpdatedAt: time.Now().UTC(),
 	}
-	return encodeGoImagesSnapshot(normalized, state)
+	return snapshot.Encode(normalized, state)
 }
 
 func loadGoImagesRun(
@@ -318,7 +316,7 @@ func (p *testProcess) Load(snapshot *contract.StateSnapshot) (contract.Run, erro
 }
 
 func (r *goImagesRun) TakeSnapshot() (*contract.StateSnapshot, error) {
-	return encodeGoImagesSnapshot(r.input, r.state)
+	return snapshot.Encode(r.input, r.state)
 }
 
 func (r *goImagesRun) TakeView() *contract.RunView {
@@ -460,29 +458,10 @@ func pipelineRunURL(buildID string) string {
 		goImagesPipelineOrg, goImagesPipelineProject, buildID)
 }
 
-func encodeGoImagesSnapshot(input PlanInput, state goImagesSnapshotState) (*contract.StateSnapshot, error) {
-	inputJSON, err := json.Marshal(input)
+func decodeGoImagesSnapshot(saved *contract.StateSnapshot) (PlanInput, goImagesSnapshotState, error) {
+	input, state, err := snapshot.Decode[PlanInput, goImagesSnapshotState](saved)
 	if err != nil {
-		return nil, fmt.Errorf("encode go-images input: %w", err)
-	}
-	stateJSON, err := json.Marshal(state)
-	if err != nil {
-		return nil, fmt.Errorf("encode go-images state: %w", err)
-	}
-	return &contract.StateSnapshot{Input: inputJSON, State: stateJSON}, nil
-}
-
-func decodeGoImagesSnapshot(snapshot *contract.StateSnapshot) (PlanInput, goImagesSnapshotState, error) {
-	if snapshot == nil {
-		return PlanInput{}, goImagesSnapshotState{}, errors.New("go-images snapshot is nil")
-	}
-	input, err := decodeStrictJSON[PlanInput](snapshot.Input)
-	if err != nil {
-		return PlanInput{}, goImagesSnapshotState{}, fmt.Errorf("decode go-images input: %w", err)
-	}
-	state, err := decodeStrictJSON[goImagesSnapshotState](snapshot.State)
-	if err != nil {
-		return PlanInput{}, goImagesSnapshotState{}, fmt.Errorf("decode go-images state: %w", err)
+		return PlanInput{}, goImagesSnapshotState{}, fmt.Errorf("decode go-images snapshot: %w", err)
 	}
 	if state.SchemaVersion != goImagesStateSchema {
 		return PlanInput{}, goImagesSnapshotState{}, fmt.Errorf("unsupported go-images state schema %d", state.SchemaVersion)
@@ -548,19 +527,6 @@ func modeName(mode Mode) string {
 	default:
 		return string(mode)
 	}
-}
-
-func decodeStrictJSON[T any](data json.RawMessage) (T, error) {
-	var value T
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&value); err != nil {
-		return value, fmt.Errorf("decode process data: %w", err)
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return value, errors.New("process data must contain exactly one JSON value")
-	}
-	return value, nil
 }
 
 var (
