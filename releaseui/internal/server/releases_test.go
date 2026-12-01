@@ -97,6 +97,7 @@ func TestPublishedViewRoutesDoNotLoadProcessOrCheckpoint(t *testing.T) {
 			body := getReleasePage(t, ui, "/releases/42")
 			if !strings.Contains(body, "Run example") || strings.Contains(body, "Live progress") ||
 				strings.Contains(body, "Resume release") == foreign {
+
 				t.Fatalf("unexpected published page: %s", body)
 			}
 			if strings.Count(body, `href="`+stepURL+`"`) != 1 || !strings.Contains(body, ">Open external run</a>") {
@@ -143,6 +144,7 @@ func TestReleasePageDefaultsSuccessfulStepsFilter(t *testing.T) {
 			actions, _, closed := strings.Cut(actions, "</nav>")
 			if !found || !closed || !strings.Contains(actions, "Open tracking record 42") ||
 				strings.Count(body, "Open tracking record 42") != 1 {
+
 				t.Fatal("expected a single tracking-record link in the header actions")
 			}
 		})
@@ -225,6 +227,7 @@ func TestReleaseProgressStaysBoundToStartedRecord(t *testing.T) {
 	if html := readProgress(); !strings.Contains(html, `value="3" max="12"`) ||
 		!strings.Contains(html, `aria-label="Completed steps" value="0" max="1"`) ||
 		!strings.Contains(html, "Live progress") || strings.Contains(html, "<html") {
+
 		t.Fatalf("unexpected live progress: %s", html)
 	}
 	close(release)
@@ -239,6 +242,7 @@ func TestReleaseProgressStaysBoundToStartedRecord(t *testing.T) {
 	start(2)
 	if html := readProgress(); strings.Contains(html, "data-events=") ||
 		!strings.Contains(html, "1 / 1 complete") || strings.Contains(html, "Live progress") {
+
 		t.Fatalf("unexpected final progress: %s", html)
 	}
 	if scanner.Scan() || scanner.Err() != nil {
@@ -348,6 +352,7 @@ func TestDashboardUsesPublishedLifecycleStatus(t *testing.T) {
 	}
 	if strings.Count(ongoing, "release-card-selectable") != 4 ||
 		strings.Count(recent, "release-card-selectable") != 1 || !strings.Contains(recent, `data-status="canceled"`) {
+
 		t.Fatalf("unexpected dashboard grouping: %s", body)
 	}
 }
