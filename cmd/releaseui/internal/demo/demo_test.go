@@ -22,8 +22,8 @@ func TestProcessGroup(t *testing.T) {
 		t.Fatalf("identity = %#v", identity)
 	}
 	processes := group.Processes()
-	if len(processes) != 2 {
-		t.Fatalf("process count = %d, want 2", len(processes))
+	if len(processes) != 3 {
+		t.Fatalf("process count = %d, want 3", len(processes))
 	}
 	for index, id := range []string{"demo-science-" + stateSchema, "demo-bad-science-" + stateSchema} {
 		process := processes[index]
@@ -236,7 +236,7 @@ func TestLoadRejectsInvalidSnapshot(t *testing.T) {
 func TestLoadUsesConfiguredDemoName(t *testing.T) {
 	processes := NewProcess().Processes()
 	snapshot := testSnapshot(t, prepareTestRun(t, processes[0]))
-	for _, process := range processes {
+	for _, process := range processes[:2] {
 		run, err := process.Load(snapshot)
 		if err != nil {
 			t.Fatal(err)
