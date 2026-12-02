@@ -335,6 +335,36 @@ a.process-card:hover { transform: translateY(-3px); border-color: rgb(57 213 255
 .release-inputs-actions, .release-workflow { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .release-workflow-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
 .release-workflow-heading h3 { margin: 0; font-size: 16px; }
+
+/* Dependency graph */
+release-dependency-graph:not([hidden]) { display: block; }
+.dependency-graph-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.dependency-graph-heading h3 { margin: 0; font-size: 16px; }
+.dependency-graph-viewport { height: 200px; margin-bottom: 16px; overflow: clip; border: 1px solid var(--border); border-radius: 12px; background: rgb(5 16 29 / 55%); }
+html:has(.dependency-graph-dialog:modal) { overflow: hidden; }
+.dependency-graph-dialog {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 16px; border: 0; overflow: hidden; background: var(--surface); color: var(--text);
+}
+.dependency-graph-dialog .dependency-graph-view { display: flex; flex-direction: column; height: 100%; }
+.dependency-graph-dialog .dependency-graph-viewport { flex: 1; min-height: 0; height: auto; margin: 0; overflow: auto; }
+.dependency-graph-stage { position: relative; transform-origin: top left; }
+.dependency-graph-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.dependency-graph-stage g path { fill: none; stroke: #8daabd; stroke-width: 1.5; marker-end: url(#dependency-arrow); }
+.dependency-graph-stage g path[data-related="false"] { opacity: .25; }
+.dependency-graph-stage g path[data-related="true"] { stroke: var(--cyan); stroke-width: 2; }
+.dependency-node { position: absolute; top: 0; left: 0; box-sizing: border-box; display: grid; align-content: start; gap: 3px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 9px; background: color-mix(in srgb, #10243a 90%, var(--node-tint, #10243a)); cursor: pointer; }
+.dependency-node:has(.status-badge[data-status="succeeded"]) { --node-tint: var(--green); }
+.dependency-node:has(.status-badge:is([data-status="failed"], [data-status="canceled"])) { --node-tint: var(--red); }
+.dependency-node:has(.status-badge:is([data-status="saved"], [data-status="stale"])) { --node-tint: var(--yellow); }
+.dependency-node:has(:focus-visible) { z-index: 1; }
+.dependency-node[data-pinned] { z-index: 2; border-color: var(--cyan); }
+.dependency-node-title { padding: 0; border: 0; background: none; color: var(--text); text-align: left; font: inherit; font-size: 13px; font-weight: 700; cursor: inherit; text-wrap: pretty; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dependency-node-status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: var(--muted); }
+.dependency-node-status .status-badge { margin-right: 4px; padding: 1px 5px; font-size: 10px; }
+.dependency-node-links { overflow: auto; font-size: 12px; }
+.dependency-node-links a { color: var(--cyan); }
+
 .release-options-panel { position: sticky; top: 94px; padding: 25px; }
 .release-plan-panel { min-width: 0; min-height: 700px; padding: 25px; }
 .variant-input { margin-top: 15px; padding-top: 2px; }

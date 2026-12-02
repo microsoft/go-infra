@@ -1,0 +1,33 @@
+{{define "dependency-graph"}}
+<release-dependency-graph hidden>
+  <div class="dependency-graph-view">
+    <div class="dependency-graph-heading">
+      <div>
+        <h3 id="dependency-graph-title">Step dependencies</h3>
+        <p class="field-help">Select a step to highlight its connections and use its links.</p>
+      </div>
+      <button class="button button-secondary compact-button" type="button" aria-controls="dependency-graph-viewport" aria-expanded="false">Expand graph</button>
+    </div>
+    <div class="dependency-graph-viewport" id="dependency-graph-viewport" role="region" aria-labelledby="dependency-graph-title" tabindex="0">
+      <div class="dependency-graph-stage">
+        <svg aria-hidden="true">
+          <defs>
+            <marker id="dependency-arrow" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0 0 L8 4 L0 8 Z" fill="context-stroke"/>
+            </marker>
+          </defs>
+          <g></g>
+        </svg>
+      </div>
+    </div>
+  </div>
+  <dialog class="dependency-graph-dialog" aria-labelledby="dependency-graph-title"></dialog>
+  <template>
+    <article class="dependency-node">
+      <button class="dependency-node-title" type="button" aria-pressed="false"></button>
+      <div class="dependency-node-status"></div>
+      <div class="dependency-node-links" hidden inert></div>
+    </article>
+  </template>
+</release-dependency-graph>
+{{end}}

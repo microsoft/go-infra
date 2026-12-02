@@ -6,6 +6,7 @@
   <title>{{.Process.Group.Identity.Name}} Release · {{if .Brand}}{{.Brand}} {{end}}Release UI</title>
   <link rel="stylesheet" href="/assets/styles.css">
   <script src="/assets/workflow.js" defer></script>
+  <script src="/assets/dependency-graph.js" defer></script>
 </head>
 <body data-brand="{{.Brand}}">
 {{template "topbar" .}}
@@ -117,7 +118,10 @@
         {{end}}
         {{end}}
         {{if .Progress.Steps}}
-        {{template "steps" .Progress}}
+        {{template "dependency-graph"}}
+        <div data-graph-steps>
+          {{template "steps" .Progress}}
+        </div>
         {{end}}
         {{if .Preflight.ExternalExecutionEnabled}}
         <section class="execution-controls">

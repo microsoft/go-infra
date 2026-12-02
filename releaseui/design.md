@@ -14,12 +14,13 @@ See [ADR 0020: Create UI for release management](https://github.com/microsoft/go
 
 Go templates render pages, form errors, dashboard cards, and progress updates.
 The browser submits forms and swaps in the returned HTML without reloading the surrounding page.
-It also runs the repair dialog and draws arrows from the prerequisite links in the step list.
 
-The dashboard fetches fresh lists periodically.
-A release page receives progress over server-sent events for its record ID.
-The server sends live progress if it is executing that release, or the last published progress otherwise.
-Repair uses JSON because the release runner edits the saved record directly.
+- **Dashboard:** The browser periodically refreshes **Ongoing releases** and **Recent history**.
+- **Release page:** The browser receives progress over server-sent events for the open record.
+  - The server sends live progress if it is executing that release, or the last published progress otherwise.
+  - The [dependency graph](internal/server/web/dependency-graph.js) reads prerequisites from the rendered step list and preserves its layout and selection as progress changes.
+  - A step list shows each step's status, prerequisites, and any reported per-step updates.
+  - The release runner can edit the saved record directly to repair it.
 
 Bind only to loopback.
 A one-time launch token establishes an HTTP-only, same-site session cookie.

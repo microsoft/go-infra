@@ -6,6 +6,7 @@
   <title>{{.Release.Record.View.Name}} · {{if .Brand}}{{.Brand}} {{end}}Release UI</title>
   <link rel="stylesheet" href="/assets/styles.css">
   <script src="/assets/workflow.js" defer></script>
+  <script src="/assets/dependency-graph.js" defer></script>
 </head>
 <body data-brand="{{.Brand}}">
 {{template "topbar" .}}
@@ -75,6 +76,7 @@
     {{end}}
     {{end}}
     <section class="release-workflow" aria-labelledby="release-workflow-heading">
+      {{template "dependency-graph"}}
       <div class="release-workflow-heading">
         <h3 id="release-workflow-heading">Workflow steps</h3>
         {{template "step-filter" .ShowSuccessfulSteps}}
