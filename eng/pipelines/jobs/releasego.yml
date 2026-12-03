@@ -18,7 +18,7 @@ parameters:
   releaseIssue: nil
   # A string of flags to pass "add-retry-instructions" for this job, or empty string to skip.
   retryInstructionsFlags: ''
-  # For jobs with retry instructions, map each retry field to its supplied value.
+  # Map each retry field to its supplied value, even if the job doesn't generate retry instructions.
   # The job rejects labels for the wrong field and strips matching labels before
   # setting the polling variables. Plain values are used as supplied.
   retryParameters: {}
@@ -82,7 +82,7 @@ jobs:
           buildStatus: InProgress
           start: true
 
-      - ${{ if ne(parameters.retryInstructionsFlags, '') }}:
+      - ${{ if ne(convertToJson(parameters.retryParameters), '{}') }}:
         - script: releasego validate-retry-parameters
           displayName: Validate retry parameters
           env:
