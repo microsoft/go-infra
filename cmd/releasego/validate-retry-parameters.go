@@ -18,11 +18,11 @@ const retryParametersEnv = "RELEASE_RETRY_PARAMETERS"
 func init() {
 	subcommands = append(subcommands, subcmd.Option{
 		Name:    "validate-retry-parameters",
-		Summary: "Check retry field labels and set the raw Azure DevOps variables.",
+		Summary: "Check retry field labels and set the Azure DevOps polling variables.",
 		Description: `
 Reads the retry fields from the RELEASE_RETRY_PARAMETERS JSON environment variable.
 Accepts plain values or values labeled with their field name, as printed in the
-retry instructions.
+retry instructions. Sets the polling variables to the values without labels.
 `,
 		Handle: handleValidateRetryParameters,
 	})

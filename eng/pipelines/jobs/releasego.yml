@@ -18,7 +18,9 @@ parameters:
   releaseIssue: nil
   # A string of flags to pass "add-retry-instructions" for this job, or empty string to skip.
   retryInstructionsFlags: ''
-  # Polling parameters to check before setting the variables used by the release steps.
+  # For jobs with retry instructions, map each retry field to its supplied value.
+  # The job rejects labels for the wrong field and strips matching labels before
+  # setting the polling variables. Plain values are used as supplied.
   retryParameters: {}
 
   # Additional variables to include.

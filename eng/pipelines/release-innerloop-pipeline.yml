@@ -71,7 +71,9 @@ extends:
               releaseVersion: ${{ parameters.releaseVersion }}
               releaseIssue: ${{ parameters.releaseIssue }}
               variables:
-                # Only report a build ID we queued or verified.
+                # Innerloop takes a plain build ID and does not generate labeled retry instructions.
+                # The status report can run even if waiting fails, so keep this variable at 'nil'
+                # until the job queues the build or wait-build verifies the supplied ID.
                 poll1MicrosoftGoInnerloopBuildID: nil
               steps:
                 # Resume the build at the furthest step based on the inputs. A fresh build has all 'nil', a
@@ -135,6 +137,8 @@ extends:
                       -azdopat '$(System.AccessToken)'
                   displayName: ⌚ Wait for innerloop
                   timeoutInMinutes: 120
+                  # On retry, pass the supplied ID directly to wait-build without setting the
+                  # reporting variable. On a fresh run, the queue step already set the ID.
                   env:
                     ${{ if eq(parameters.poll1MicrosoftGoInnerloopBuildID, 'nil') }}:
                       INNERLOOP_BUILD_ID: $(poll1MicrosoftGoInnerloopBuildID)

@@ -122,6 +122,9 @@ extends:
               releaseVersion: ${{ parameters.releaseVersion }}
               releaseIssue: ${{ parameters.releaseIssue }}
               retryInstructionsFlags: '-checkboxes'
+              # The job initializes polling variables from these parameters. Release steps
+              # fill in variables that start as 'nil' using logging commands. The retry
+              # instructions use the highest-numbered non-nil variable to say where to resume.
               retryParameters:
                 poll1MicrosoftGoPRNumber: ${{ parameters.poll1MicrosoftGoPRNumber }}
                 poll2MicrosoftGoCommitHash: ${{ parameters.poll2MicrosoftGoCommitHash }}

@@ -30,7 +30,9 @@ func init() {
 This command creates a temp markdown file and uses the 'task.uploadsummary' logging command to
 upload and attach it to the currently running build. Scans the environment for polling variables
 passed to the agent by AzDO that should be used to retry the currently running release build.
-If setup failed before those variables were set, uses the original retry parameters when available.
+If no polling variables have been set, the instructions use the retry parameters supplied when the
+run was queued, after checking any labels. This can happen if build retention or the start report
+fails before validation.
 
 The temp markdown file is not cleaned up, to allow AzDO time to process the logging command.
 `,
@@ -104,7 +106,7 @@ func lastRetryArg(env []string, initialParameters string) (*envArg, error) {
 		return last, nil
 	}
 
-	// Setup can fail before the validation step sets the polling variables.
+	// Build retention or start reporting can fail before validation sets the polling variables.
 	parameters, err := parseRetryParameters(initialParameters)
 	if err != nil {
 		return nil, err

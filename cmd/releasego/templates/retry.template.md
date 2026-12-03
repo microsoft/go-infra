@@ -116,7 +116,7 @@ For an overview of the release process, see [the release process docs](https://g
 {{ nextListEntry }} Press **Run new**
 
 {{ if .LastNonNilEnv }}
-{{ nextListEntry }} Paste the full value into field **{{ .LastNonNilEnv.Index }}**
+{{ nextListEntry }} Paste the value, including its field label, into field **{{ .LastNonNilEnv.Index }}**
 {{ end }}
 
 {{ if .Checkboxes }}
