@@ -42,7 +42,7 @@
 {{end}}
 
 {{define "release-progress"}}
-<div id="release-progress" {{if eq .Release.Record.View.Status "running"}}data-events="/releases/{{.Release.Record.ID}}/events"{{end}}>
+<div id="release-progress"{{if eq .Release.Record.View.Status "running"}} data-events="/releases/{{.Release.Record.ID}}/events"{{end}}{{if .ShowSuccessfulSteps}} data-show-successful-steps{{end}}>
   {{$view := .Release.Record.View}}
   <p>
     <span class="status-badge" data-status="{{.Release.Status}}">{{statusText .Release.Status}}</span>

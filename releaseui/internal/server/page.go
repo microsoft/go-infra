@@ -50,6 +50,10 @@ type releasePage struct {
 	Error         string
 }
 
+func (p releasePage) ShowSuccessfulSteps() bool {
+	return p.Release.Status == string(runstore.StatusSucceeded) && p.Progress.Complete == len(p.Progress.Steps)
+}
+
 type progressView struct {
 	coordinator.Snapshot
 	Complete int

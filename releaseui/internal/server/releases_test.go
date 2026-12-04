@@ -140,6 +140,9 @@ func TestReleasePageDefaultsSuccessfulStepsFilter(t *testing.T) {
 			if !strings.Contains(body, filter+`> Show successful steps`) {
 				t.Fatalf("expected Show successful steps checked = %v", test.show)
 			}
+			if strings.Contains(body, "data-show-successful-steps") != test.show {
+				t.Fatalf("expected progress fragment to default to showing successful steps = %v", test.show)
+			}
 			_, actions, found := strings.Cut(body, `<nav class="release-progress-actions"`)
 			actions, _, closed := strings.Cut(actions, "</nav>")
 			if !found || !closed || !strings.Contains(actions, "Open tracking record 42") ||
@@ -226,7 +229,8 @@ func TestReleaseProgressStaysBoundToStartedRecord(t *testing.T) {
 	}
 	if html := readProgress(); !strings.Contains(html, `value="3" max="12"`) ||
 		!strings.Contains(html, `aria-label="Completed steps" value="0" max="1"`) ||
-		!strings.Contains(html, "Live progress") || strings.Contains(html, "<html") {
+		!strings.Contains(html, "Live progress") || strings.Contains(html, "<html") ||
+		strings.Contains(html, "data-show-successful-steps") {
 
 		t.Fatalf("unexpected live progress: %s", html)
 	}
@@ -241,7 +245,8 @@ func TestReleaseProgressStaysBoundToStartedRecord(t *testing.T) {
 	release, entered = make(chan struct{}), make(chan struct{})
 	start(2)
 	if html := readProgress(); strings.Contains(html, "data-events=") ||
-		!strings.Contains(html, "1 / 1 complete") || strings.Contains(html, "Live progress") {
+		!strings.Contains(html, "1 / 1 complete") || strings.Contains(html, "Live progress") ||
+		!strings.Contains(html, "data-show-successful-steps") {
 
 		t.Fatalf("unexpected final progress: %s", html)
 	}

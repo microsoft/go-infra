@@ -77,7 +77,7 @@
     <section class="release-workflow" aria-labelledby="release-workflow-heading">
       <div class="release-workflow-heading">
         <h3 id="release-workflow-heading">Workflow steps</h3>
-        {{template "step-filter" (and (eq .Release.Status "succeeded") (eq .Progress.Complete (len .Progress.Steps)))}}
+        {{template "step-filter" .ShowSuccessfulSteps}}
       </div>
       <p id="progress-error" class="input-error" role="alert" hidden></p>
       {{template "release-progress" .}}

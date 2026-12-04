@@ -157,6 +157,7 @@
     // Compare server markup, not the DOM after drawing dependency arrows.
     let markup = progress.innerHTML;
     const progressError = page.querySelector("#progress-error");
+    const filter = page.querySelector(".step-filter input");
     const source = events = new EventSource(progress.dataset.events);
     const stop = (message) => {
       source.close();
@@ -166,7 +167,11 @@
       const next = new DOMParser().parseFromString(event.data, "text/html").querySelector("#release-progress");
       if (!next) return stop("The server sent an invalid progress update.");
       const finished = !next.dataset.events;
-      if (finished) source.close();
+      if (finished) {
+        source.close();
+        // Updating the default only changes the checked state if it hasn't been toggled.
+        if (filter) filter.defaultChecked = next.hasAttribute("data-show-successful-steps");
+      }
       const form = progress.querySelector("form");
       // Don't replace a resume confirmation the operator is reviewing.
       // A final update takes precedence because it can invalidate the form.
