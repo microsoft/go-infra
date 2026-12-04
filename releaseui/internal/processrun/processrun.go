@@ -32,23 +32,34 @@ const (
 	resultUncertain = string(runstore.StatusUncertain)
 )
 
+// RunPlan is the current plan and execution state for a configured process.
+type RunPlan struct {
+	Plan       *contract.Plan
+	Graph      coordinator.Snapshot
+	PlanDigest string
+	RecordID   int // Zero until the release has a durable record.
+	Complete   bool
+	Result     string
+}
+
 // processSession owns the mutable state for one configured release process.
 // Process variants have distinct IDs, so each variant can be planned and run independently.
 type processSession struct {
 	selectionMu sync.Mutex
 	mu          sync.Mutex
 
-	steps        []*coordinator.Step
-	runner       *coordinator.StepRunner
-	run          contract.Run
-	state        *runstore.State
-	plan         *contract.Plan
-	record       *runstore.Record
-	running      bool
-	checkpointer *processCheckpointer
-	stopping     bool
-	done         chan struct{}
-	shutdownErr  error
+	steps           []*coordinator.Step
+	runner          *coordinator.StepRunner
+	run             contract.Run
+	state           *runstore.State
+	plan            *contract.Plan
+	record          *runstore.Record
+	running         bool
+	checkpointer    *processCheckpointer
+	stopping        bool
+	done            chan struct{}
+	shutdownErr     error
+	unsavedOutcomes map[int]coordinator.Snapshot
 }
 
 type processRunUpdate struct {
@@ -195,18 +206,23 @@ func (s *Manager) Running(processID string) bool {
 	return session.running
 }
 
-// ReleaseRunner returns the local runner for this record, never a later run of its process.
-func (s *Manager) ReleaseRunner(id int) (*coordinator.StepRunner, bool) {
+// localReleaseProgress returns the active runner or an unsaved final outcome for this record.
+func (s *Manager) localReleaseProgress(id int) (*coordinator.StepRunner, *coordinator.Snapshot) {
 	for _, session := range s.sessions {
 		session.mu.Lock()
+		if outcome, ok := session.unsavedOutcomes[id]; ok {
+			session.mu.Unlock()
+			snapshot := outcome.Clone()
+			return nil, &snapshot
+		}
 		if session.running && session.checkpointer != nil && session.record != nil && session.record.ID == id {
 			runner := session.runner
 			session.mu.Unlock()
-			return runner, true
+			return runner, nil
 		}
 		session.mu.Unlock()
 	}
-	return nil, false
+	return nil, nil
 }
 
 // Preflight checks whether processID is ready to plan and execute.
@@ -247,21 +263,12 @@ func (s *Manager) Preflight(ctx context.Context, processID string) (webview.Pref
 }
 
 // Current returns the prepared or running release for processID.
-func (s *Manager) Current(processID string) (webview.ProcessRunResponse[*contract.Plan], bool) {
+func (s *Manager) Current(processID string) (RunPlan, bool) {
 	session, ok := s.processSession(processID)
 	if !ok {
-		return webview.ProcessRunResponse[*contract.Plan]{}, false
+		return RunPlan{}, false
 	}
-	response, run, runner, found := session.captureCurrent()
-	if !found {
-		return webview.ProcessRunResponse[*contract.Plan]{}, false
-	}
-	runner.ReadState(func() {
-		if view := run.TakeView(); view != nil {
-			response.Execution.RunURL = view.RunURL
-		}
-	})
-	return response, true
+	return session.current()
 }
 
 // Prepare validates input and builds the release plan for processID.
@@ -269,14 +276,14 @@ func (s *Manager) Prepare(
 	ctx context.Context,
 	processID string,
 	encoded json.RawMessage,
-) (webview.ProcessRunResponse[*contract.Plan], error) {
+) (RunPlan, error) {
 	registered, ok := s.processes.Lookup(processID)
 	if !ok {
-		return webview.ProcessRunResponse[*contract.Plan]{},
+		return RunPlan{},
 			newError(ErrorNotFound, errors.New("release process is not configured"))
 	}
 	if _, blocking := registered.Implementation.Preflight(ctx); blocking != nil {
-		return webview.ProcessRunResponse[*contract.Plan]{}, newError(ErrorPrecondition, blocking)
+		return RunPlan{}, newError(ErrorPrecondition, blocking)
 	}
 	inputs := &releaseinput.Set{}
 	input := registered.Implementation.InputForm(inputs)
@@ -284,62 +291,62 @@ func (s *Manager) Prepare(
 		panic(fmt.Sprintf("release process %q has invalid input declarations: %v", processID, err))
 	}
 	if err := inputs.Parse(encoded); err != nil {
-		return webview.ProcessRunResponse[*contract.Plan]{}, newError(ErrorInvalid, err)
+		return RunPlan{}, newError(ErrorInvalid, err)
 	}
 
 	if s.Running(processID) {
-		return webview.ProcessRunResponse[*contract.Plan]{},
+		return RunPlan{},
 			newError(ErrorConflict, errors.New("cannot replace the plan while a workflow is running"))
 	}
 
 	snapshot, err := registered.Implementation.Prepare(ctx, input)
 	if err != nil {
 		if errors.Is(err, releaseinput.ErrInvalidInput) {
-			return webview.ProcessRunResponse[*contract.Plan]{}, newInputError(inputs, err)
+			return RunPlan{}, newInputError(inputs, err)
 		}
-		return webview.ProcessRunResponse[*contract.Plan]{}, newError(ErrorConflict, err)
+		return RunPlan{}, newError(ErrorConflict, err)
 	}
 	run, err := loadReleaseRun(registered.Implementation, snapshot)
 	if err != nil {
 		if errors.Is(err, releaseinput.ErrInvalidInput) {
-			return webview.ProcessRunResponse[*contract.Plan]{}, newInputError(inputs, err)
+			return RunPlan{}, newInputError(inputs, err)
 		}
-		return webview.ProcessRunResponse[*contract.Plan]{},
+		return RunPlan{},
 			errorf(ErrorInternal, "load prepared release run: %w", err)
 	}
 	preparedSnapshot := runstore.CloneSnapshot(snapshot)
 	plan := run.Plan()
 	steps, err := run.Build()
 	if err != nil {
-		return webview.ProcessRunResponse[*contract.Plan]{},
+		return RunPlan{},
 			errorf(ErrorInternal, "build process graph: %v", err)
 	}
 	if err := validateProcessRunGraph(steps); err != nil {
-		return webview.ProcessRunResponse[*contract.Plan]{},
+		return RunPlan{},
 			errorf(ErrorInternal, "validate process graph: %v", err)
 	}
 	snapshot, err = s.snapshotReleaseRun(processID, run)
 	if err != nil {
-		return webview.ProcessRunResponse[*contract.Plan]{}, newError(ErrorInternal, err)
+		return RunPlan{}, newError(ErrorInternal, err)
 	}
 	if !reflect.DeepEqual(snapshot, preparedSnapshot) {
-		return webview.ProcessRunResponse[*contract.Plan]{},
+		return RunPlan{},
 			newError(ErrorInternal, errors.New("Plan or Build changed the prepared release state"))
 	}
 	state, err := runstore.NewState(processID, snapshot, time.Now().UTC())
 	if err != nil {
-		return webview.ProcessRunResponse[*contract.Plan]{},
+		return RunPlan{},
 			errorf(ErrorInternal, "create release run state: %v", err)
 	}
 	runner, err := coordinator.NewStepRunner(steps)
 	if err != nil {
-		return webview.ProcessRunResponse[*contract.Plan]{}, newError(ErrorInternal, err)
+		return RunPlan{}, newError(ErrorInternal, err)
 	}
 
 	session, _ := s.processSession(processID)
 	result, err := session.publishPreparedRun(run, state, plan, steps, runner)
 	if err != nil {
-		return webview.ProcessRunResponse[*contract.Plan]{}, newError(ErrorConflict, err)
+		return RunPlan{}, newError(ErrorConflict, err)
 	}
 	return result, nil
 }
@@ -560,7 +567,7 @@ func (s *Manager) finishProcessRun(
 		saveErr = fmt.Errorf("persist release outcome: %w", saveErr)
 	}
 	update.runner.SetCheckpointError(saveErr)
-	publishErr := session.publishOutcome(update, record, saveErr)
+	publishErr := session.publishOutcome(update, record, graph, saveErr)
 	if publishErr != nil {
 		publishErr = fmt.Errorf("publish release outcome: %w", publishErr)
 	}
@@ -589,7 +596,7 @@ func (s *Manager) publishedView(
 		UpdatedAt: time.Now().UTC(),
 	}
 	if view != nil {
-		published.Test, published.Detail, published.RunURL = view.Test, view.Detail, view.RunURL
+		published.Test, published.Detail = view.Test, view.Detail
 	}
 	if err := published.Validate(); err != nil {
 		return nil, err
@@ -616,41 +623,28 @@ func (s *Manager) snapshotReleaseRun(processID string, run contract.Run) (*contr
 	return snapshot, nil
 }
 
-func (s *processSession) captureCurrent() (webview.ProcessRunResponse[*contract.Plan], contract.Run, *coordinator.StepRunner, bool) {
+func (s *processSession) current() (RunPlan, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.run == nil || s.state == nil {
-		return webview.ProcessRunResponse[*contract.Plan]{}, nil, nil, false
+		return RunPlan{}, false
 	}
-	return s.responseLocked(), s.run, s.runner, true
+	return s.runPlanLocked(), true
 }
 
-func (s *processSession) responseLocked() webview.ProcessRunResponse[*contract.Plan] {
-	if s.run == nil || s.state == nil {
-		return webview.ProcessRunResponse[*contract.Plan]{}
-	}
+func (s *processSession) runPlanLocked() RunPlan {
 	state := s.state
-	graph := s.runner.Snapshot()
-	steps := make([]webview.PlanStep, len(graph.Steps))
-	for index, step := range graph.Steps {
-		steps[index] = webview.PlanStep{
-			Name: step.Name, DependsOn: step.DependsOn, Status: string(step.Status),
-		}
-	}
-	execution := webview.ExecutionResponse{
+	result := RunPlan{
+		Plan:       s.plan,
+		Graph:      s.runner.Snapshot(),
 		PlanDigest: state.Digest,
-		Run:        webview.PipelineRun{Complete: state.Complete, Result: state.Result},
+		Complete:   state.Complete,
+		Result:     state.Result,
 	}
 	if s.record != nil {
-		execution.Record = &webview.ReleaseRecordReference{
-			ID: s.record.ID, URL: s.record.URL, Revision: s.record.Revision,
-		}
-		execution.CanResume = !s.running && !state.Complete && !s.record.Closed
+		result.RecordID = s.record.ID
 	}
-	return webview.ProcessRunResponse[*contract.Plan]{
-		VariantID: state.ProcessID,
-		Steps:     steps, Execution: execution, Plan: s.plan,
-	}
+	return result
 }
 
 func (s *processSession) publishPreparedRun(
@@ -659,14 +653,14 @@ func (s *processSession) publishPreparedRun(
 	plan *contract.Plan,
 	steps []*coordinator.Step,
 	runner *coordinator.StepRunner,
-) (webview.ProcessRunResponse[*contract.Plan], error) {
+) (RunPlan, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopping {
-		return webview.ProcessRunResponse[*contract.Plan]{}, errors.New("release UI is shutting down")
+		return RunPlan{}, errors.New("release UI is shutting down")
 	}
 	if s.running {
-		return webview.ProcessRunResponse[*contract.Plan]{}, errors.New("cannot replace the plan while a workflow is running")
+		return RunPlan{}, errors.New("cannot replace the plan while a workflow is running")
 	}
 	s.run = run
 	s.state = state
@@ -674,7 +668,7 @@ func (s *processSession) publishPreparedRun(
 	s.record = nil
 	s.steps = steps
 	s.runner = runner
-	return s.responseLocked(), nil
+	return s.runPlanLocked(), nil
 }
 
 // Start confirms and starts the prepared release for processID.
@@ -688,6 +682,9 @@ func (s *processSession) reserveStart(start webview.ReleaseStartRequest, saved *
 		return nil, newError(ErrorConflict, errors.New("a workflow is already running"))
 	}
 	if saved != nil {
+		if _, unsaved := s.unsavedOutcomes[saved.ID]; unsaved {
+			return nil, newError(ErrorConflict, errors.New("this server could not save the final release outcome; cannot resume from the older checkpoint"))
+		}
 		if s.state != nil && (!localserver.Equal(s.state.Digest, saved.Run.Digest) ||
 			s.record != nil && s.record.ID != saved.ID) {
 
@@ -783,6 +780,7 @@ func (s *processSession) publishCheckpoint(update *processRunUpdate, record *run
 func (s *processSession) publishOutcome(
 	update *processRunUpdate,
 	record *runstore.Record,
+	graph coordinator.Snapshot,
 	saveErr error,
 ) error {
 	s.mu.Lock()
@@ -794,6 +792,11 @@ func (s *processSession) publishOutcome(
 	if saveErr != nil {
 		state.Complete = true
 		state.Result = resultUncertain
+		graph.CheckpointError = saveErr.Error()
+		if s.unsavedOutcomes == nil {
+			s.unsavedOutcomes = make(map[int]coordinator.Snapshot)
+		}
+		s.unsavedOutcomes[s.record.ID] = graph
 	} else {
 		s.record = record
 		state = record.Run

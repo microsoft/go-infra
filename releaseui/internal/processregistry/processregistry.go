@@ -114,13 +114,6 @@ func (r *Registry) register(process contract.Process) (*Process, error) {
 	return entry, nil
 }
 
-// Page returns the embedded page name for a process route.
-func (r *Registry) Page(path string) (string, bool) {
-	id := strings.TrimPrefix(path, "/processes/")
-	_, ok := r.byID[id]
-	return "process.html", ok && path == Path(id)
-}
-
 // Lookup returns a process by ID.
 func (r *Registry) Lookup(id string) (*Process, bool) {
 	process, ok := r.byID[id]

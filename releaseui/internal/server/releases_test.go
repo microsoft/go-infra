@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -79,6 +80,8 @@ func TestPublishedViewRoutesDoNotLoadProcessOrCheckpoint(t *testing.T) {
 			state.Started = true
 			store := newMemoryProcessRunStore()
 			seedReleaseRecord(store, testReleaseRunRecord(42, state, false, time.Now().UTC()))
+			const stepURL = "https://example.invalid/runs/888"
+			store.views[42].Graph.Steps[0].Progress = &coordinator.StepProgress{RunURL: stepURL}
 			if foreign {
 				store.views[42].ProcessID = "foreign-project"
 			}
@@ -91,28 +94,14 @@ func TestPublishedViewRoutesDoNotLoadProcessOrCheckpoint(t *testing.T) {
 				return nil, errors.New("forbidden")
 			}
 			ui := newTestUIWithProcess(t, process, WithReleaseRunStore(store))
-			for _, path := range []string{"/releases/42", "/api/releases/42/view", "/api/dashboard"} {
-				response, err := ui.client.Get(ui.http.URL + path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if response.StatusCode != http.StatusOK {
-					t.Errorf("%s status=%d", path, response.StatusCode)
-				}
-				closeResponse(t, response)
-			}
-			response, err := ui.client.Get(ui.http.URL + "/api/releases/42/view")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer response.Body.Close()
-			var data webview.ReleaseViewResponse[*runstore.ViewRecord]
-			decodeResponse(t, response, &data)
-			if data.Record.View.Graph.Steps[0].Name != "Run example" ||
-				data.EventsURL != "" ||
-				foreign && data.ResumeURL != "" || !foreign && data.ResumeURL == "" {
+			body := getReleasePage(t, ui, "/releases/42")
+			if !strings.Contains(body, "Run example") || strings.Contains(body, "Live progress") ||
+				strings.Contains(body, "Resume release") == foreign {
 
-				t.Fatalf("published view=%#v", data)
+				t.Fatalf("unexpected published page: %s", body)
+			}
+			if strings.Count(body, `href="`+stepURL+`"`) != 1 || !strings.Contains(body, ">Open external run</a>") {
+				t.Fatal("expected exactly one link to the step's external run")
 			}
 			if store.records[42].Revision != 1 || ui.server.runs.Running("example") {
 				t.Fatal("reading published data changed execution state")
@@ -121,7 +110,51 @@ func TestPublishedViewRoutesDoNotLoadProcessOrCheckpoint(t *testing.T) {
 	}
 }
 
-func TestReleaseEventsStayBoundToStartedRecord(t *testing.T) {
+func TestReleasePageDefaultsSuccessfulStepsFilter(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		status runstore.Status
+		step   coordinator.StepStatus
+		show   bool
+	}{
+		{"complete success", runstore.StatusSucceeded, coordinator.StepStatusSucceeded, true},
+		{"success with incomplete steps", runstore.StatusSucceeded, coordinator.StepStatusWaiting, false},
+		{"complete failure", runstore.StatusFailed, coordinator.StepStatusFailed, false},
+		{"running", runstore.StatusRunning, coordinator.StepStatusWaiting, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := newMemoryProcessRunStore()
+			run := testProcessRun(t)
+			run.Started = true
+			if test.status != runstore.StatusRunning {
+				run.Complete, run.Result = true, string(test.status)
+			}
+			seedReleaseRecord(store, testReleaseRunRecord(42, run, false, time.Now()))
+			store.views[42].Graph.Steps[0].Status = test.step
+			ui := newTestUI(t, WithReleaseRunStore(store))
+			body := getReleasePage(t, ui, "/releases/42")
+			filter := `<input type="checkbox" autocomplete="off"`
+			if test.show {
+				filter += " checked"
+			}
+			if !strings.Contains(body, filter+`> Show successful steps`) {
+				t.Fatalf("expected Show successful steps checked = %v", test.show)
+			}
+			if strings.Contains(body, "data-show-successful-steps") != test.show {
+				t.Fatalf("expected progress fragment to default to showing successful steps = %v", test.show)
+			}
+			_, actions, found := strings.Cut(body, `<nav class="release-progress-actions"`)
+			actions, _, closed := strings.Cut(actions, "</nav>")
+			if !found || !closed || !strings.Contains(actions, "Open tracking record 42") ||
+				strings.Count(body, "Open tracking record 42") != 1 {
+
+				t.Fatal("expected a single tracking-record link in the header actions")
+			}
+		})
+	}
+}
+
+func TestReleaseProgressStaysBoundToStartedRecord(t *testing.T) {
 	store := newMemoryProcessRunStore()
 	process := exampleProcess()
 	release := make(chan struct{})
@@ -148,26 +181,20 @@ func TestReleaseEventsStayBoundToStartedRecord(t *testing.T) {
 	start := func(id int) {
 		t.Helper()
 		prepared := prepareExample(t, ui.server)
-		response := startExample(t, ui.server, prepared.Execution.PlanDigest)
-		if response.Code != http.StatusAccepted {
+		response := startExample(t, ui.server, prepared.PlanDigest)
+		if response.Code != http.StatusSeeOther {
 			t.Fatalf("start status = %d, body = %s", response.Code, response.Body)
 		}
 		waitForSignal(t, entered)
-		responseView, err := ui.client.Get(fmt.Sprintf("%s/api/releases/%d/view", ui.http.URL, id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer responseView.Body.Close()
-		var view webview.ReleaseViewResponse[*runstore.ViewRecord]
-		decodeResponse(t, responseView, &view)
-		if view.EventsURL != fmt.Sprintf("/api/releases/%d/events", id) || view.ResumeURL != "" {
-			t.Fatalf("live release view = %#v", view)
+		body := getReleasePage(t, ui, fmt.Sprintf("/releases/%d", id))
+		if !strings.Contains(body, "Live progress") || strings.Contains(body, "Resume release") {
+			t.Fatalf("unexpected live release page: %s", body)
 		}
 	}
 	start(1)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, ui.http.URL+"/api/releases/1/events", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, ui.http.URL+"/releases/1/events", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,24 +204,35 @@ func TestReleaseEventsStayBoundToStartedRecord(t *testing.T) {
 	}
 	defer stream.Body.Close()
 	if stream.StatusCode != http.StatusOK || stream.Header.Get("Content-Type") != "text/event-stream" {
-		t.Fatalf("live events status = %d, headers = %v", stream.StatusCode, stream.Header)
+		t.Fatalf("stream status = %d, headers = %v", stream.StatusCode, stream.Header)
 	}
 	scanner := bufio.NewScanner(stream.Body)
-	var snapshot coordinator.Snapshot
-	found := false
-	for scanner.Scan() {
-		if data, ok := strings.CutPrefix(scanner.Text(), "data: "); ok {
-			if err := json.Unmarshal([]byte(data), &snapshot); err != nil {
-				t.Fatal(err)
-			}
-			found = true
-			break
+	readProgress := func() string {
+		t.Helper()
+		if !scanner.Scan() || scanner.Text() != "event: progress" {
+			t.Fatalf("expected progress event, got %q; scanner error = %v", scanner.Text(), scanner.Err())
 		}
+		var html strings.Builder
+		for scanner.Scan() {
+			if scanner.Text() == "" {
+				return html.String()
+			}
+			line, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			if !ok {
+				t.Fatalf("unexpected SSE line %q", scanner.Text())
+			}
+			html.WriteString(line)
+			html.WriteByte('\n')
+		}
+		t.Fatalf("incomplete progress event: %v", scanner.Err())
+		return ""
 	}
-	if !found || len(snapshot.Steps) != 1 || snapshot.Steps[0].Progress == nil ||
-		snapshot.Steps[0].Progress.Completed != 3 {
+	if html := readProgress(); !strings.Contains(html, `value="3" max="12"`) ||
+		!strings.Contains(html, `aria-label="Completed steps" value="0" max="1"`) ||
+		!strings.Contains(html, "Live progress") || strings.Contains(html, "<html") ||
+		strings.Contains(html, "data-show-successful-steps") {
 
-		t.Fatalf("live snapshot = %#v, read error = %v", snapshot, scanner.Err())
+		t.Fatalf("unexpected live progress: %s", html)
 	}
 	close(release)
 	deadline := time.Now().Add(5 * time.Second)
@@ -206,25 +244,18 @@ func TestReleaseEventsStayBoundToStartedRecord(t *testing.T) {
 	}
 	release, entered = make(chan struct{}), make(chan struct{})
 	start(2)
-	for _, path := range []string{"/api/releases/1/events", "/api/releases/999/events"} {
-		response, err := ui.client.Get(ui.http.URL + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		closeResponse(t, response)
-		if response.StatusCode != http.StatusConflict {
-			t.Errorf("GET %s status = %d, want conflict", path, response.StatusCode)
-		}
+	if html := readProgress(); strings.Contains(html, "data-events=") ||
+		!strings.Contains(html, "1 / 1 complete") || strings.Contains(html, "Live progress") ||
+		!strings.Contains(html, "data-show-successful-steps") {
+
+		t.Fatalf("unexpected final progress: %s", html)
 	}
-	response, err := ui.client.Get(ui.http.URL + "/api/releases/1/view")
-	if err != nil {
-		t.Fatal(err)
+	if scanner.Scan() || scanner.Err() != nil {
+		t.Fatalf("expected stream to close after final progress, got %q, err = %v", scanner.Text(), scanner.Err())
 	}
-	defer response.Body.Close()
-	var old webview.ReleaseViewResponse[*runstore.ViewRecord]
-	decodeResponse(t, response, &old)
-	if old.EventsURL != "" || old.Record.View.Status != runstore.StatusSucceeded {
-		t.Fatalf("older record acquired the new runner: %#v", old)
+	old := getReleasePage(t, ui, "/releases/1")
+	if strings.Contains(old, "Live progress") || !strings.Contains(old, `data-status="succeeded"`) {
+		t.Fatalf("older record acquired the new runner: %s", old)
 	}
 	close(release)
 }
@@ -278,27 +309,19 @@ func TestSnapshotInspectionReadsLegacyInputsAndState(t *testing.T) {
 			}
 			ui := newTestUIWithProcess(t, process, WithReleaseRunStore(store))
 			inspecting = true
-			response, err := ui.client.Get(ui.http.URL + "/api/releases/42/snapshot")
-			if err != nil {
+			body := getReleasePage(t, ui, "/releases/42?snapshot=1")
+			var inputJSON bytes.Buffer
+			if err := json.Indent(&inputJSON, []byte(test.input), "", "  "); err != nil {
 				t.Fatal(err)
 			}
-			defer response.Body.Close()
-			if response.StatusCode != http.StatusOK {
-				t.Fatalf("snapshot status = %d", response.StatusCode)
-			}
-			var snapshot webview.ReleaseSnapshotResponse
-			decodeResponse(t, response, &snapshot)
-			var inputJSON, stateJSON bytes.Buffer
-			if err := json.Compact(&inputJSON, []byte(snapshot.InputJSON)); err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Compact(&stateJSON, []byte(snapshot.StateJSON)); err != nil {
-				t.Fatal(err)
-			}
-			if snapshot.Revision != 1 || inputJSON.String() != test.input ||
-				stateJSON.String() != `{"Progress":7}` {
-
-				t.Fatalf("snapshot lost saved JSON: %#v", snapshot)
+			for _, text := range []string{
+				"Saved revision 1.", "<pre>" + html.EscapeString(inputJSON.String()) + "</pre>",
+				"<pre>" + html.EscapeString("{\n  \"Progress\": 7\n}") + "</pre>",
+				">Repair saved JSON</button>", `data-record-id="42"`,
+			} {
+				if !strings.Contains(body, text) {
+					t.Errorf("snapshot page missing %q: %s", text, body)
+				}
 			}
 			if store.records[42].Revision != 1 || ui.server.runs.Running("example") {
 				t.Fatal("inspection changed release state")
@@ -318,21 +341,43 @@ func TestDashboardUsesPublishedLifecycleStatus(t *testing.T) {
 		if status != runstore.StatusRunning {
 			run.Complete, run.Result = true, string(status)
 		}
-		seedReleaseRecord(store, testReleaseRunRecord(id+1, run, id == 3 || id == 4, time.Now().Add(time.Duration(id)*time.Second)))
+		updatedAt := time.Now().Add(time.Duration(id) * time.Second)
+		if id == 0 {
+			updatedAt = updatedAt.Add(-time.Hour)
+		}
+		seedReleaseRecord(store, testReleaseRunRecord(id+1, run, id == 3 || id == 4, updatedAt))
 	}
 	ui := newTestUI(t, WithReleaseRunStore(store))
-	response, err := ui.client.Get(ui.http.URL + "/api/dashboard")
-	if err != nil {
-		t.Fatal(err)
+	body := getReleasePage(t, ui, "/dashboard")
+	ongoing, recent, _ := strings.Cut(body, `id="recent-section"`)
+	for _, status := range []string{"running", "succeeded", "saved", "stale"} {
+		if !strings.Contains(ongoing, `data-status="`+status+`"`) {
+			t.Errorf("ongoing releases missing %s", status)
+		}
 	}
-	defer response.Body.Close()
-	var dashboard webview.DashboardResponse
-	decodeResponse(t, response, &dashboard)
-	if dashboard.TrackingError != "" || len(dashboard.Ongoing) != 4 || len(dashboard.Recent) != 1 ||
-		dashboard.Ongoing[0].RecordID != 5 || !dashboard.Ongoing[0].Closed || dashboard.Ongoing[0].Status != "running" ||
-		dashboard.Ongoing[1].Status != "succeeded" || dashboard.Ongoing[1].Closed || dashboard.Ongoing[2].Status != "saved" {
+	if strings.Count(ongoing, "release-card-selectable") != 4 ||
+		strings.Count(recent, "release-card-selectable") != 1 || !strings.Contains(recent, `data-status="canceled"`) {
 
-		t.Fatalf("dashboard=%#v", dashboard)
+		t.Fatalf("unexpected dashboard grouping: %s", body)
+	}
+}
+
+func TestDashboardDisplaysPublishedDetailWithoutReformatting(t *testing.T) {
+	store := newMemoryProcessRunStore()
+	run := testProcessRun(t)
+	run.Started = true
+	for i, detail := range []string{"", "waiting for build <123>"} {
+		id := i + 1
+		seedReleaseRecord(store, testReleaseRunRecord(id, run, false, time.Now()))
+		store.views[id].Name = "Example"
+		store.views[id].Detail = detail
+	}
+	ui := newTestUI(t, WithReleaseRunStore(store))
+	body := getReleasePage(t, ui, "/dashboard")
+	for _, title := range []string{"Example", "Example · waiting for build &lt;123&gt;"} {
+		if !strings.Contains(body, `<strong class="release-card-title">`+title+`</strong>`) {
+			t.Errorf("dashboard missing card title %q", title)
+		}
 	}
 }
 
@@ -346,17 +391,14 @@ func TestDashboardRetainsValidViewsAndReadOnlyProblems(t *testing.T) {
 		Message: "Cannot open in this session.", Guidance: "Open the work item.", Err: errors.New("unsupported view"),
 	})
 	ui := newTestUI(t, WithReleaseRunStore(store))
-	response, err := ui.client.Get(ui.http.URL + "/api/dashboard")
-	if err != nil {
-		t.Fatal(err)
+	body := getReleasePage(t, ui, "/dashboard")
+	for _, text := range []string{`href="/releases/42"`, `data-focus-key="release-42-open"`, "Read-only", "Cannot open in this session.", "tracking temporarily unavailable"} {
+		if !strings.Contains(body, text) {
+			t.Errorf("partial dashboard missing %q", text)
+		}
 	}
-	defer response.Body.Close()
-	var dashboard webview.DashboardResponse
-	decodeResponse(t, response, &dashboard)
-	if len(dashboard.Ongoing) != 1 || len(dashboard.Recent) != 1 ||
-		dashboard.Recent[0].Issue == nil || !strings.Contains(dashboard.TrackingError, "tracking temporarily unavailable") {
-
-		t.Fatalf("partial dashboard=%#v", dashboard)
+	if strings.Contains(body, `href="/releases/43"`) {
+		t.Fatal("unreadable release should not link to a release page")
 	}
 }
 
@@ -368,20 +410,13 @@ func TestClosedAndRecentlyReservedViewsCannotOfferResume(t *testing.T) {
 		run.Executing = !closed
 		seedReleaseRecord(store, testReleaseRunRecord(42, run, closed, time.Now()))
 		ui := newTestUI(t, WithReleaseRunStore(store))
-		response, err := ui.client.Get(ui.http.URL + "/api/releases/42/view")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		var data webview.ReleaseViewResponse[*runstore.ViewRecord]
-		decodeResponse(t, response, &data)
-		if data.ResumeURL != "" {
+		if body := getReleasePage(t, ui, "/releases/42"); strings.Contains(body, `name="confirmed"`) {
 			t.Fatal("closed or owned record offered execution")
 		}
 	}
 }
 
-func TestStaleReleaseResumesThroughExistingEndpoint(t *testing.T) {
+func TestStaleReleaseResumesThroughPage(t *testing.T) {
 	store := newMemoryProcessRunStore()
 	state := testProcessRun(t)
 	state.Started, state.Checkpointed, state.Executing = true, true, true
@@ -395,36 +430,36 @@ func TestStaleReleaseResumesThroughExistingEndpoint(t *testing.T) {
 		}), nil
 	}
 	ui := newTestUIWithProcess(t, process, WithReleaseRunStore(store))
-	response, err := ui.client.Get(ui.http.URL + "/api/releases/42/view")
+	response, err := ui.client.Get(ui.http.URL + "/releases/42")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	var saved webview.ReleaseViewResponse[*runstore.ViewRecord]
-	decodeResponse(t, response, &saved)
-	if saved.ResumeURL != "/api/processes/example/resume" || saved.Record.Revision != 1 ||
-		!saved.Record.View.Executing || executions.Load() != 0 {
-
-		t.Fatalf("opening the stale release changed or hid it: %#v", saved)
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
 	}
-	request := webview.ReleaseStartRequest{RecordID: 42, Revision: 1, PlanDigest: state.Digest}
-	response = postJSONValue(t, ui, saved.ResumeURL, request)
-	closeResponse(t, response)
-	if response.StatusCode != http.StatusBadRequest || executions.Load() != 0 {
-		t.Fatal("Resume ran without confirmation")
+	for _, text := range []string{"Probably interrupted", `name="revision" value="1"`, `name="digest" value="` + state.Digest + `"`} {
+		if !strings.Contains(string(body), text) {
+			t.Errorf("stale release page is missing %q", text)
+		}
 	}
-	request.Confirmed = true
-	response = postJSONValue(t, ui, saved.ResumeURL, request)
-	if response.StatusCode != http.StatusAccepted {
-		closeResponse(t, response)
-		t.Fatalf("Resume status = %d, want accepted", response.StatusCode)
+	post := func(fields string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		response := serveForm(t, ui.server, "/releases/42", "digest="+state.Digest+"&"+fields)
+		if response.Code != status {
+			t.Fatalf("resume status = %d, want %d: %s", response.Code, status, response.Body)
+		}
+		return response
 	}
-	var resumed struct {
-		Href string `json:"href"`
+	post("revision=1", http.StatusBadRequest)
+	post("revision=2&confirmed=yes", http.StatusConflict)
+	if executions.Load() != 0 {
+		t.Fatal("opening, unconfirmed or stale submission ran the release")
 	}
-	decodeResponse(t, response, &resumed)
-	if resumed.Href != "/releases/42" {
-		t.Fatalf("Resume href = %q", resumed.Href)
+	resumed := post("revision=1&confirmed=yes", http.StatusSeeOther)
+	if got := resumed.Header().Get("Location"); got != "/releases/42" {
+		t.Fatalf("resume redirect = %q", got)
 	}
 	store.waitForCompleted(t, 1)
 	record, err := store.Get(context.Background(), 42)
@@ -436,6 +471,58 @@ func TestStaleReleaseResumesThroughExistingEndpoint(t *testing.T) {
 
 		t.Fatalf("Resume did not reuse and finish the stale record: %#v, executions=%d", record, executions.Load())
 	}
+}
+
+func TestUnsavedFinalOutcomeIsShownOnPageAndEndsProgressStream(t *testing.T) {
+	finalRelease := make(chan struct{})
+	close(finalRelease)
+	store := &shutdownTestStore{
+		memoryProcessRunStore: newMemoryProcessRunStore(),
+		finalStarted:          make(chan struct{}),
+		finalRelease:          finalRelease,
+		finalErr:              errors.New("final save failed"),
+	}
+	ui := newTestUI(t, WithReleaseRunStore(store))
+	ui.client.Timeout = 10 * time.Second
+	prepared := prepareExample(t, ui.server)
+	response := startExample(t, ui.server, prepared.PlanDigest)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("start status = %d, body = %s", response.Code, response.Body)
+	}
+	waitForSignal(t, store.finalStarted)
+	deadline := time.Now().Add(5 * time.Second)
+	for ui.server.runs.Running("example") && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if ui.server.runs.Running("example") {
+		t.Fatal("release did not finish")
+	}
+	for _, path := range []string{"/releases/1", "/releases/1/events"} {
+		body := getReleasePage(t, ui, path)
+		if !strings.Contains(body, `data-status="uncertain"`) ||
+			!strings.Contains(body, "final save failed") || !strings.Contains(body, "1 / 1 complete") ||
+			strings.Contains(body, `data-events=`) || strings.Contains(body, "Resume release") {
+
+			t.Fatalf("GET %s did not show a terminal unsaved outcome: %s", path, body)
+		}
+	}
+}
+
+func getReleasePage(t *testing.T, ui *testUI, path string) string {
+	t.Helper()
+	response, err := ui.client.Get(ui.http.URL + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s: status = %d, body = %s", path, response.StatusCode, body)
+	}
+	return string(body)
 }
 
 func TestExportImportReleaseRecord(t *testing.T) {

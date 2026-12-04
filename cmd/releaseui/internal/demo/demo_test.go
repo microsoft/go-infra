@@ -87,7 +87,7 @@ func TestProcessGroup(t *testing.T) {
 		if len(steps) != len(want) || !reflect.DeepEqual(dependencies, want) {
 			t.Fatalf("dependencies = %#v, want %#v", dependencies, want)
 		}
-		if view := run.TakeView(); !view.Test || view.RunURL != "" || view.Summary != "Ready" {
+		if view := run.TakeView(); !view.Test || view.Summary != "Ready" {
 			t.Fatalf("view = %#v", view)
 		}
 	}

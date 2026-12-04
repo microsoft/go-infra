@@ -1,0 +1,110 @@
+{{define "dashboard-lists"}}
+<div id="dashboard-lists">
+  <section class="dashboard-section" aria-labelledby="ongoing-title">
+    <div class="section-heading">
+      <div>
+        <h2 id="ongoing-title">Ongoing releases</h2>
+        <p>Unfinished runs and any runs whose tracking items are still open.</p>
+      </div>
+    </div>
+    <div id="ongoing-releases" class="release-list" aria-live="polite">
+      {{if not .DashboardResponse}}
+        {{range $i := 5}}
+        <div class="release-empty loading-card"{{if $i}} aria-hidden="true"{{end}}>{{if not $i}}Loading tracked releases…{{end}}</div>
+        {{end}}
+      {{else}}
+        {{range .Ongoing}}{{template "release-card" .}}{{else}}
+        <article class="release-empty">No ongoing releases are listed.</article>
+        {{end}}
+      {{end}}
+    </div>
+    {{if and .DashboardResponse .TrackingError}}
+    <p class="tracking-error" role="alert">{{.TrackingError}}</p>
+    {{end}}
+  </section>
+
+  <section id="recent-section" class="dashboard-section" aria-labelledby="recent-title">
+    <div class="section-heading">
+      <div>
+        <h2 id="recent-title">Recent history</h2>
+        <p>The most recent finished runs with closed tracking items.</p>
+      </div>
+      {{if .HistoryQueryURL}}
+      <a class="button button-secondary compact-button" data-focus-key="history-query" href="{{.HistoryQueryURL}}" target="_blank" rel="noreferrer" aria-label="Query all release work items (opens in a new tab)">Query <span aria-hidden="true">↗</span></a>
+      {{end}}
+    </div>
+    <div id="recent-releases" class="release-list" aria-live="polite">
+      {{if not .DashboardResponse}}
+        {{range $i := .HistoryRows}}
+        <div class="release-empty loading-card"{{if $i}} aria-hidden="true"{{end}}>{{if not $i}}Loading recent history…{{end}}</div>
+        {{end}}
+      {{else}}
+        {{range .Recent}}{{template "release-card" .}}{{else}}
+        <article class="release-empty">{{if .TrackingError}}Recent history may be incomplete.{{else}}No finished releases with closed tracking items found.{{end}}</article>
+        {{end}}
+      {{end}}
+    </div>
+    {{if and .HistoryQueryURL .DashboardResponse .RecentLimitReached}}
+    <p id="recent-history-limit" class="field-help recent-history-limit">
+      The dashboard checks only the latest {{.HistoryRows}} closed records.
+      <a data-focus-key="history-footer-query" href="{{.HistoryQueryURL}}" target="_blank" rel="noreferrer" aria-label="Query all release work items (opens in a new tab)">Query all release work items <span aria-hidden="true">↗</span></a>
+    </p>
+    {{end}}
+  </section>
+</div>
+{{end}}
+
+{{define "dashboard-time"}}
+<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2006-01-02 15:04:05 UTC"}}</time>
+{{end}}
+
+{{define "release-card"}}
+{{$key := or .RecordID .Href}}
+<article class="release-card{{if .Issue}} release-card-issue{{if .Closed}} release-card-closed{{end}}{{else if .RecordID}} release-card-selectable{{end}}">
+  <span class="release-icon">{{.Mark}}</span>
+  <div class="release-card-body">
+    <strong class="release-card-title">{{.Name}}{{if and (not .Issue) .Detail}} · {{.Detail}}{{end}}</strong>
+    {{if .Issue}}
+    <p class="release-issue-message">{{.Issue.Message}}</p>
+    {{with .Detail}}<p>{{.}}</p>{{end}}
+    {{if not .UpdatedAt.IsZero}}<p>Updated {{template "dashboard-time" .UpdatedAt}}</p>{{end}}
+    {{end}}
+    <p class="release-card-details">
+      {{if .Issue}}<span class="status-badge" data-status="unavailable">Read-only</span>
+      {{else}}<span class="status-badge" data-status="{{.Status}}">{{statusText .Status}}</span>{{end}}
+      <span>
+        {{if .Closed}}Tracking item closed{{else}}Tracking item still open{{end}}
+        {{if .Issue}}
+          · Saved release status: {{or .SavedStatus .Status "Not readable"}}
+          {{with .Issue.RecordState}} · Work-item state: {{.}}{{end}}
+        {{else if eq .Status "running" "saved" "stale"}}
+          · Last heartbeat: {{template "dashboard-time" .UpdatedAt}}
+        {{else}}
+          · Updated {{template "dashboard-time" .UpdatedAt}} · Last published by the runner
+        {{end}}
+      </span>
+    </p>
+    {{with .Issue}}
+    <p>{{.Guidance}}</p>
+    {{with .Detail}}
+    <details class="release-issue-details">
+      <summary data-focus-key="release-{{$key}}-technical">Technical details</summary>
+      <pre>{{.}}</pre>
+    </details>
+    {{end}}
+    {{end}}
+  </div>
+  <div class="release-card-actions">
+    {{if and .RecordID .RecordURL}}
+    <a class="button button-secondary compact-button" data-focus-key="release-{{$key}}-record" href="{{.RecordURL}}" target="_blank" rel="noreferrer" aria-label="Record: Tracking item #{{.RecordID}} (opens in a new tab)">Record <span aria-hidden="true">↗</span></a>
+    {{end}}
+    {{if not .Issue}}
+      {{if .RecordID}}
+      <a class="button button-secondary compact-button release-card-open" data-focus-key="release-{{$key}}-open" href="{{.Href}}" aria-label="Open {{.Name}}">Open</a>
+      {{else}}
+      <a class="button button-secondary compact-button" data-focus-key="release-{{$key}}-track" href="{{.Href}}">Track release</a>
+      {{end}}
+    {{end}}
+  </div>
+</article>
+{{end}}

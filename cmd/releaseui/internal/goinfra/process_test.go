@@ -422,9 +422,7 @@ func TestDryRunCheckpointsWorkflowState(t *testing.T) {
 			t.Fatalf("workflow progress = %#v", progress)
 		}
 		view := run.TakeView()
-		if !view.Test || view.Summary != "GitHub workflow completed" ||
-			view.RunURL != "https://github.com/microsoft/go-infra/actions/runs/123" {
-
+		if !view.Test || view.Summary != "GitHub workflow completed" {
 			t.Fatalf("view = %#v", view)
 		}
 		if stats := github.stats(); len(stats.dispatches) != 1 || stats.runReads != 2 {

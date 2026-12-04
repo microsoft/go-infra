@@ -205,9 +205,6 @@ type RunView struct {
 	// Detail adds process-specific status information.
 	Detail string
 
-	// RunURL links to the external pipeline or workflow run. Empty until a run is known.
-	RunURL string
-
 	// Some status indicators are derived from the steps or other server state by releaseui, and are
 	// not included here:
 	//

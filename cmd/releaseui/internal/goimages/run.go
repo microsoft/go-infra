@@ -61,7 +61,6 @@ func (r *goImagesRun) TakeView() *contract.RunView {
 	if r.state.Workflow.BuildID != "" {
 		view.Summary = "Azure DevOps pipeline is running"
 		view.Detail = "Build " + r.state.Workflow.BuildID
-		view.RunURL = pipelineRunURL(r.state.Workflow.BuildID)
 	}
 	if r.state.Workflow.Complete {
 		view.Summary = "Azure DevOps pipeline completed"
@@ -152,6 +151,10 @@ func (r *goImagesRun) Build() ([]*coordinator.Step, error) {
 		func(ctx context.Context, ctl coordinator.StepControl) error {
 			var saved State
 			ctl.Read(func() { saved = *state })
+			ctl.ReportProgress(coordinator.StepProgress{
+				Summary: "Build " + saved.BuildID,
+				RunURL:  pipelineRunURL(saved.BuildID),
+			})
 			if saved.Complete {
 				if saved.Result == "succeeded" {
 					return nil

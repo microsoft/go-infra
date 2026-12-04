@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -50,7 +49,6 @@ type View struct {
 	Executing bool                 `json:"executing"`
 	Test      bool                 `json:"test"`
 	Detail    string               `json:"detail,omitempty"`
-	RunURL    string               `json:"runUrl,omitempty"`
 	Plan      *contract.Plan       `json:"plan,omitempty"`
 	Graph     coordinator.Snapshot `json:"graph"`
 	UpdatedAt time.Time            `json:"updatedAt"`
@@ -73,12 +71,6 @@ func (v *View) Validate() error {
 	}
 	if err := v.Graph.Validate(); err != nil {
 		return err
-	}
-	if v.RunURL != "" {
-		link, err := url.Parse(v.RunURL)
-		if err != nil || link.Scheme != "https" || link.Host == "" || link.User != nil {
-			return errors.New("published release view has an invalid external link")
-		}
 	}
 	return nil
 }

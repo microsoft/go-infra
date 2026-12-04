@@ -148,6 +148,30 @@ func TestDashboardGroupsByRunAndTrackingState(t *testing.T) {
 	}
 }
 
+func TestDashboardRecentLimitCountsClosedRecordsBeforeGrouping(t *testing.T) {
+	manager, store, _, _, cancel := publishedTestManager(t, nil)
+	defer cancel()
+	reader := new(dashboardTestReader)
+	for i := range DashboardRecentLimit - 1 {
+		view := store.view.Clone()
+		if i != 0 {
+			view.Status = runstore.StatusSucceeded
+		}
+		reader.recent = append(reader.recent, &runstore.ViewRecord{ID: i + 1, Revision: 1, Closed: true, View: view})
+	}
+	history := manager.History()
+	history.reader = reader
+	if dashboard := history.Dashboard(t.Context()); dashboard.RecentLimitReached {
+		t.Fatal("partial history reported the limit was reached")
+	}
+	reader.queryErr = &runstore.RecordError{
+		ID: DashboardRecentLimit, Closed: true, Err: errors.New("unreadable published view"),
+	}
+	if dashboard := history.Dashboard(t.Context()); !dashboard.RecentLimitReached || len(dashboard.Recent) != DashboardRecentLimit-2 {
+		t.Fatalf("expected the query limit to be reached with fewer visible history rows: %#v", dashboard)
+	}
+}
+
 func TestDashboardListsNewestFirst(t *testing.T) {
 	manager, store, _, _, cancel := publishedTestManager(t, nil)
 	defer cancel()
@@ -229,7 +253,7 @@ func TestViewingUsesOnlyPublishedData(t *testing.T) {
 					t.Fatal(err)
 				}
 				if response.Record.View.Graph.Steps[0].Progress.Completed != 5 ||
-					foreign && response.ResumeURL != "" {
+					foreign && response.CanResume {
 
 					t.Fatalf("published view = %#v", response)
 				}
@@ -291,8 +315,8 @@ func TestPublishedResumeAvailability(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if (response.ResumeURL != "") != test.want {
-					t.Fatalf("Resume URL = %q, want available = %v", response.ResumeURL, test.want)
+				if response.CanResume != test.want {
+					t.Fatalf("can resume = %v, want %v", response.CanResume, test.want)
 				}
 				if loads.Load() != 0 || executions.Load() != 0 || store.updates.Load() != 0 ||
 					!reflect.DeepEqual(before, store.view) {
@@ -455,7 +479,7 @@ func TestStaleResumeDoesNotDuplicateLocalExecution(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if view.EventsURL != "/api/releases/1/events" || view.ResumeURL != "" {
+		if view.Live == nil || view.CanResume {
 			t.Fatalf("active local release offered resume instead of live progress: %#v", view)
 		}
 		request.Revision = store.record.Revision
@@ -659,6 +683,51 @@ func TestDisplayFailureKeepsExecutionRunningAndRetries(t *testing.T) {
 	})
 }
 
+func TestUnsavedOutcomePreventsResumeAfterPreparingAnotherRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		manager, store, _, executions, cancel := publishedTestManager(t, release)
+		defer cancel()
+		ctx := t.Context()
+		request := webview.ReleaseStartRequest{
+			RecordID: 1, Revision: store.record.Revision, PlanDigest: store.record.Run.Digest, Confirmed: true,
+		}
+		if _, err := manager.Resume(ctx, "example", request); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		store.updateErr = errors.New("final save failed")
+		close(release)
+		synctest.Wait()
+		// Make the saved reservation stale enough that it would otherwise be resumable.
+		store.record.UpdatedAt = time.Now().Add(-2 * staleHeartbeatTimeout)
+		store.view.UpdatedAt = store.record.UpdatedAt
+		request.Revision = store.record.Revision
+		if _, err := manager.Prepare(ctx, "example", json.RawMessage(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		view, err := manager.History().View(ctx, request.RecordID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.CanResume || view.Status != resultUncertain || view.UnsavedOutcome == nil ||
+			view.UnsavedOutcome.Active || !strings.Contains(view.UnsavedOutcome.CheckpointError, store.updateErr.Error()) {
+
+			t.Fatalf("release view lost the unsaved outcome: %#v", view)
+		}
+		// Restore writes so a missing guard would allow a second execution.
+		store.updateErr = nil
+		_, err = manager.Resume(ctx, "example", request)
+		var runErr *Error
+		if !errors.As(err, &runErr) || runErr.Kind != ErrorConflict || !strings.Contains(err.Error(), "older checkpoint") {
+			t.Fatalf("resume error = %v, want conflict for unsaved outcome", err)
+		}
+		if executions.Load() != 1 {
+			t.Fatalf("executions = %d, want 1", executions.Load())
+		}
+	})
+}
+
 func publishedTestManager(
 	t *testing.T, release <-chan struct{},
 ) (*Manager, *testStore, *atomic.Int32, *atomic.Int32, context.CancelFunc) {
@@ -667,7 +736,7 @@ func publishedTestManager(
 	snapshot := &contract.StateSnapshot{Input: json.RawMessage(`{}`), State: json.RawMessage(`{"saved":true}`)}
 	run := &testRun{
 		snapshot: snapshot, plan: &contract.Plan{Subtitle: "Published test"},
-		view: &contract.RunView{Test: true, RunURL: "https://example.invalid/runs/888"},
+		view: &contract.RunView{Test: true},
 	}
 	run.build = func() ([]*coordinator.Step, error) {
 		return []*coordinator.Step{coordinator.NewRootStep("Work", time.Minute, func(ctx context.Context, ctl coordinator.StepControl) error {

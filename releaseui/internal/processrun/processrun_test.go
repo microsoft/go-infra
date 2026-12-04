@@ -54,18 +54,6 @@ func (r *testRun) Build() ([]*coordinator.Step, error) {
 	return nil, errors.New("test run does not build an execution graph")
 }
 
-type blockingViewRun struct {
-	contract.Run
-	entered chan struct{}
-	release <-chan struct{}
-}
-
-func (r *blockingViewRun) TakeView() *contract.RunView {
-	close(r.entered)
-	<-r.release
-	return r.Run.TakeView()
-}
-
 type testStore struct {
 	mu sync.Mutex
 
@@ -227,55 +215,6 @@ func TestPendingCheckpointRecovers(t *testing.T) {
 				}
 			})
 		})
-	}
-}
-
-func TestCurrentIncludesExternalRunURL(t *testing.T) {
-	manager, session, _, _, cancel := checkpointTestRun(t)
-	defer cancel()
-	session.run = &testRun{
-		snapshot: session.state.Snapshot,
-		plan:     session.plan,
-		view:     &contract.RunView{RunURL: "https://example.test/runs/888"},
-	}
-	current, found := manager.Current("example")
-	if !found || current.Execution.RunURL != "https://example.test/runs/888" ||
-		current.Execution.Record == nil || current.Execution.Record.ID != 1 {
-
-		t.Fatalf("current release = %#v, found = %v", current, found)
-	}
-}
-
-func TestCurrentDoesNotHoldSessionLockDuringTakeView(t *testing.T) {
-	manager, session, run, _, cancel := checkpointTestRun(t)
-	defer cancel()
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	session.run = &blockingViewRun{Run: run, entered: entered, release: release}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		manager.Current("example")
-	}()
-	readDone := make(chan struct{})
-	readStarted := false
-	t.Cleanup(func() {
-		close(release)
-		<-done
-		if readStarted {
-			<-readDone
-		}
-	})
-	waitForTestSignal(t, entered)
-	readStarted = true
-	go func() {
-		defer close(readDone)
-		manager.Active("example")
-	}()
-	select {
-	case <-readDone:
-	case <-time.After(5 * time.Second):
-		t.Error("runner access was blocked by TakeView")
 	}
 }
 
@@ -458,7 +397,7 @@ func TestFinalViewValidationFailureIsVisible(t *testing.T) {
 	})}
 	manager.executeProcessRun(session, session.state.Digest, manager.ctx, session.runner, steps, run, checkpointer)
 	current, ok := manager.Current("example")
-	if !ok || manager.Running("example") || current.Execution.Run.Result != resultUncertain ||
+	if !ok || manager.Running("example") || current.Result != resultUncertain ||
 		!strings.Contains(session.runner.Snapshot().Error, "invalid HTTPS link") || store.updates.Load() != 0 {
 
 		t.Fatalf("invalid display produced a success-shaped result: %#v", current)
@@ -599,8 +538,8 @@ func TestFinalPersistenceFailureIsVisible(t *testing.T) {
 		t.Fatalf("completion snapshot = %#v", snapshot)
 	}
 	current, found := manager.Current("example")
-	if !found || current.Execution.Run.Result != resultUncertain {
-		t.Fatalf("browser outcome = %#v, found = %v", current.Execution.Run, found)
+	if !found || current.Result != resultUncertain {
+		t.Fatalf("current result = %q, found = %v", current.Result, found)
 	}
 	session.mu.Lock()
 	defer session.mu.Unlock()
@@ -685,7 +624,7 @@ func TestShutdownWaitsForCheckpointAndAllowsResume(t *testing.T) {
 		}
 		other := New(context.Background(), manager.processes, store)
 		view, err := other.History().View(context.Background(), 1)
-		if err != nil || view.ResumeURL == "" {
+		if err != nil || !view.CanResume {
 			t.Fatalf("interrupted run cannot offer Resume: %#v, %v", view, err)
 		}
 		close(release)
@@ -1052,7 +991,7 @@ func TestStartReturnsSnapshotCaptureError(t *testing.T) {
 	failure := errors.New("snapshot encoding failed")
 	run.snapshotErr = failure
 	_, err = manager.Start(context.Background(), "example", webview.ReleaseStartRequest{
-		PlanDigest: prepared.Execution.PlanDigest, Confirmed: true,
+		PlanDigest: prepared.PlanDigest, Confirmed: true,
 	})
 	if !errors.Is(err, failure) || manager.Running("example") || store.updates.Load() != 0 {
 		t.Fatalf("start error=%v, running=%v, writes=%d", err, manager.Running("example"), store.updates.Load())

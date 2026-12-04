@@ -21,7 +21,7 @@ import (
 	"github.com/microsoft/go-infra/releaseui/contract"
 	"github.com/microsoft/go-infra/releaseui/coordinator"
 	"github.com/microsoft/go-infra/releaseui/internal/localserver"
-	"github.com/microsoft/go-infra/releaseui/internal/webview"
+	"github.com/microsoft/go-infra/releaseui/internal/processrun"
 	"github.com/microsoft/go-infra/releaseui/releaseinput"
 	"github.com/microsoft/go-infra/releaseui/runstore"
 )
@@ -52,125 +52,97 @@ func exampleProcessSteps(action coordinator.StepFunc) []*coordinator.Step {
 	return []*coordinator.Step{coordinator.NewRootStep("Run example", time.Minute, action)}
 }
 
-func prepareExample(t *testing.T, server *Server) webview.ProcessRunResponse[*contract.Plan] {
+func TestProcessPageForms(t *testing.T) {
+	process := exampleProcess()
+	process.inputForm = func(inputs *releaseinput.Set) any {
+		value := new(int)
+		inputs.PositiveIntVar(value, releaseinput.FieldOptions{Label: "Dimensions"})
+		return value
+	}
+	prepare := process.prepare
+	process.prepare = func(ctx context.Context, input any) (*contract.StateSnapshot, error) {
+		value := input.(*int)
+		if *value > 50 {
+			return nil, releaseinput.NewInvalidInputError(value, "choose at most 50 dimensions")
+		}
+		return prepare(ctx, input)
+	}
+	process.build = func(*fakeReleaseRun) ([]*coordinator.Step, error) {
+		noop := func(context.Context, coordinator.StepControl) error { return nil }
+		build := coordinator.NewRootStep("Build <example>", time.Minute, noop)
+		test := coordinator.NewRootStep("Test", time.Minute, noop)
+		publish := coordinator.NewRootStep("Publish", time.Minute, noop)
+		publish.DependsOn = []*coordinator.Step{build, test}
+		return []*coordinator.Step{build, test, publish}, nil
+	}
+	store := newMemoryProcessRunStore()
+	ui := newTestUIWithProcess(t, process, WithReleaseRunStore(store))
+	post := func(body, origin string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		request := authenticatedRequest(t, ui.server, http.MethodPost, "/processes/example", body)
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		request.Header.Set("Origin", origin)
+		response := httptest.NewRecorder()
+		ui.server.Handler().ServeHTTP(response, request)
+		if response.Code != status {
+			t.Fatalf("status = %d, want %d; body = %s", response.Code, status, response.Body)
+		}
+		return response
+	}
+	const origin = "http://localhost"
+	post("action=prepare&input1=12", "http://other.example", http.StatusForbidden)
+	invalid := post("action=prepare&input1=51", origin, http.StatusBadRequest).Body.String()
+	for _, text := range []string{`value="51"`, `aria-invalid="true" autofocus`, `id="error-input1"`, "choose at most 50 dimensions"} {
+		if !strings.Contains(invalid, text) {
+			t.Errorf("invalid form is missing %q", text)
+		}
+	}
+	valid := post("action=prepare&input1=12", origin, http.StatusOK).Body.String()
+	if strings.Contains(valid, "Show successful steps") {
+		t.Error("prepared page should not offer a successful-step filter")
+	}
+	if strings.Contains(valid, "0 / 3 complete") || strings.Contains(valid, `aria-label="Completed steps"`) {
+		t.Error("prepared page should not show execution progress")
+	}
+	for _, text := range []string{
+		`value="12"`, `Requires: <a href="#step-1">Build &lt;example&gt;</a>, <a href="#step-2">Test</a>`,
+		`<details class="run-confirmation">`, `<summary class="button button-danger">Run example</summary>`, `<span>Confirm run</span>`,
+	} {
+		if !strings.Contains(valid, text) {
+			t.Errorf("prepared page is missing %q", text)
+		}
+	}
+	plan, found := ui.server.runs.Current("example")
+	if !found || !strings.Contains(valid, `name="digest" value="`+plan.PlanDigest+`"`) {
+		t.Fatal("prepared page did not bind confirmation to the reviewed digest")
+	}
+	post("action=start&digest="+plan.PlanDigest, origin, http.StatusBadRequest)
+	post("action=start&digest=stale&confirmed=yes", origin, http.StatusConflict)
+	if store.count() != 0 {
+		t.Fatal("an unconfirmed or stale form started execution")
+	}
+	started := post("action=start&digest="+plan.PlanDigest+"&confirmed=yes", origin, http.StatusSeeOther)
+	if got := started.Header().Get("Location"); got != "/releases/1" {
+		t.Fatalf("redirect = %q", got)
+	}
+}
+
+func prepareExample(t *testing.T, server *Server) processrun.RunPlan {
 	t.Helper()
-	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "http://localhost/api/processes/example/plan", strings.NewReader(`{}`))
-	request.Header.Set("Origin", "http://localhost")
-	server.handlePrepareProcessRun("example", response, request)
+	response := serveForm(t, server, "/processes/example", "action=prepare")
 	if response.Code != http.StatusOK {
 		t.Fatalf("prepare status = %d, body = %s", response.Code, response.Body.String())
 	}
-	var plan webview.ProcessRunResponse[*contract.Plan]
-	if err := json.Unmarshal(response.Body.Bytes(), &plan); err != nil {
-		t.Fatal(err)
+	plan, found := server.runs.Current("example")
+	if !found {
+		t.Fatal("no prepared plan")
 	}
 	return plan
 }
 
-func TestProcessPlanUsesBrowserJSONShape(t *testing.T) {
-	server, err := New(
-		context.Background(),
-		WithProcesses(newFakeProcessGroup(exampleProcess())),
-		WithReleaseRunStore(newMemoryProcessRunStore()),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response := httptest.NewRecorder()
-	request := httptest.NewRequest(
-		http.MethodPost,
-		"http://localhost/api/processes/example/plan",
-		strings.NewReader(`{}`),
-	)
-	request.Header.Set("Origin", "http://localhost")
-	server.handlePrepareProcessRun("example", response, request)
-	if response.Code != http.StatusOK {
-		t.Fatalf("prepare status = %d, body = %s", response.Code, response.Body.String())
-	}
-
-	var payload struct {
-		Plan  json.RawMessage    `json:"plan"`
-		Steps []webview.PlanStep `json:"steps"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
-	if len(payload.Steps) != 1 || payload.Steps[0].Status != string(coordinator.StepStatusWaiting) {
-		t.Fatalf("prepared steps = %#v", payload.Steps)
-	}
-	var plan map[string]json.RawMessage
-	if err := json.Unmarshal(payload.Plan, &plan); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"Subtitle", "Facts", "ExecutionButtonLabel"} {
-		if _, ok := plan[key]; !ok {
-			t.Errorf("plan JSON has no %q field: %s", key, payload.Plan)
-		}
-	}
-	for _, key := range []string{"subtitle", "facts", "executionButtonLabel"} {
-		if _, ok := plan[key]; ok {
-			t.Errorf("plan JSON unexpectedly has %q field: %s", key, payload.Plan)
-		}
-	}
-
-	var facts []map[string]json.RawMessage
-	if err := json.Unmarshal(plan["Facts"], &facts); err != nil {
-		t.Fatal(err)
-	}
-	if len(facts) != 1 {
-		t.Fatalf("plan facts = %s", plan["Facts"])
-	}
-	for _, key := range []string{"Label", "Value", "Detail"} {
-		if _, ok := facts[0][key]; !ok {
-			t.Errorf("plan fact JSON has no %q field: %s", key, plan["Facts"])
-		}
-	}
-	for _, key := range []string{"label", "value", "detail"} {
-		if _, ok := facts[0][key]; ok {
-			t.Errorf("plan fact JSON unexpectedly has %q field: %s", key, plan["Facts"])
-		}
-	}
-}
-
-func TestCurrentPlanIncludesProcessOwnedRunLink(t *testing.T) {
-	const runURL = "https://example.test/runs/888"
-	process := exampleProcess()
-	process.view.RunURL = runURL
-	ui := newTestUIWithProcess(t, process, WithReleaseRunStore(newMemoryProcessRunStore()))
-	prepared := postJSON(t, ui, "/api/processes/example/plan", `{}`)
-	defer prepared.Body.Close()
-	if prepared.StatusCode != http.StatusOK {
-		t.Fatalf("prepare status = %d", prepared.StatusCode)
-	}
-	response, err := ui.client.Get(ui.http.URL + "/api/processes/example/plan")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	var current struct {
-		Execution map[string]json.RawMessage `json:"execution"`
-	}
-	decodeResponse(t, response, &current)
-	var got string
-	if err := json.Unmarshal(current.Execution["runUrl"], &got); err != nil {
-		t.Fatal(err)
-	}
-	if response.StatusCode != http.StatusOK || got != runURL {
-		t.Fatalf("current status = %d, run URL = %q", response.StatusCode, got)
-	}
-}
-
 func startExample(t *testing.T, server *Server, digest string) *httptest.ResponseRecorder {
 	t.Helper()
-	response := httptest.NewRecorder()
-	request := httptest.NewRequest(
-		http.MethodPost, "http://localhost/api/processes/example/start",
-		strings.NewReader(`{"planDigest":"`+digest+`","confirmed":true}`),
-	)
-	request.Header.Set("Origin", "http://localhost")
-	server.handleStartProcessRun("example", response, request, false)
-	return response
+	return serveForm(t, server, "/processes/example", "action=start&confirmed=yes&digest="+digest)
 }
 
 func TestProcessPlanIsReadBeforeBuildAndExecutionUsesFreshRun(t *testing.T) {
@@ -202,18 +174,12 @@ func TestProcessPlanIsReadBeforeBuildAndExecutionUsesFreshRun(t *testing.T) {
 	if plan.Plan == nil || plan.Plan.Subtitle != "Run example" || builds.Load() != 1 {
 		t.Fatalf("plan = %#v, builds = %d", plan.Plan, builds.Load())
 	}
-	response := startExample(t, server, plan.Execution.PlanDigest)
-	if response.Code != http.StatusAccepted {
+	response := startExample(t, server, plan.PlanDigest)
+	if response.Code != http.StatusSeeOther {
 		t.Fatalf("start status = %d, body = %s", response.Code, response.Body.String())
 	}
-	var started struct {
-		Href string `json:"href"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil {
-		t.Fatal(err)
-	}
-	if started.Href != "/releases/1" {
-		t.Fatalf("start href = %q", started.Href)
+	if got := response.Header().Get("Location"); got != "/releases/1" {
+		t.Fatalf("start location = %q", got)
 	}
 	store.waitForCompleted(t, 1)
 	if !executed.Load() || builds.Load() != 2 {
@@ -234,11 +200,10 @@ func TestPreparationDistinguishesInputErrors(t *testing.T) {
 		source string
 		err    error
 		status int
-		kind   string
 	}{
-		{name: "Prepare input error", source: "prepare", err: inputFailure, status: http.StatusBadRequest, kind: "input"},
-		{name: "Validate input error", source: "validate", err: inputFailure, status: http.StatusBadRequest, kind: "input"},
-		{name: "Parse input error", source: "parse", status: http.StatusBadRequest, kind: "input"},
+		{name: "Prepare input error", source: "prepare", err: inputFailure, status: http.StatusBadRequest},
+		{name: "Validate input error", source: "validate", err: inputFailure, status: http.StatusBadRequest},
+		{name: "Parse input error", source: "parse", status: http.StatusBadRequest},
 		{name: "Prepare service error", source: "prepare", err: errors.New("service unavailable"), status: http.StatusConflict},
 		{name: "Validate state error", source: "validate", err: errors.New("inconsistent state"), status: http.StatusInternalServerError},
 	} {
@@ -251,6 +216,13 @@ func TestPreparationDistinguishesInputErrors(t *testing.T) {
 			if test.source == "validate" {
 				process.validate = func(*contract.StateSnapshot) error { return test.err }
 			}
+			if test.source == "parse" {
+				process.inputForm = func(inputs *releaseinput.Set) any {
+					value := new(int)
+					inputs.PositiveIntVar(value, releaseinput.FieldOptions{Label: "Dimensions"})
+					return value
+				}
+			}
 			built := false
 			process.build = func(*fakeReleaseRun) ([]*coordinator.Step, error) {
 				built = true
@@ -260,26 +232,17 @@ func TestPreparationDistinguishesInputErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			body := `{}`
+			body := "action=prepare"
 			if test.source == "parse" {
-				body = `{"unexpected":"1"}`
+				body += "&input1=invalid"
 			}
-			request := httptest.NewRequest(http.MethodPost, "http://localhost/api/processes/example/plan", strings.NewReader(body))
-			request.Header.Set("Origin", "http://localhost")
-			response := httptest.NewRecorder()
-			server.handlePrepareProcessRun("example", response, request)
-			var result struct {
-				Error string `json:"error"`
-				Kind  string `json:"kind"`
+			response := serveForm(t, server, "/processes/example", body)
+			html := response.Body.String()
+			if response.Code != test.status || !strings.Contains(html, `role="alert"`) || built || store.count() != 0 {
+				t.Fatalf("status=%d, body=%s, built=%v, records=%d", response.Code, html, built, store.count())
 			}
-			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
-				t.Fatal(err)
-			}
-			if response.Code != test.status || result.Kind != test.kind || result.Error == "" || built || store.count() != 0 {
-				t.Fatalf("status=%d, response=%#v, built=%v, records=%d", response.Code, result, built, store.count())
-			}
-			if test.err != nil && !strings.Contains(result.Error, test.err.Error()) {
-				t.Fatalf("error cause was lost: %q", result.Error)
+			if test.err != nil && !strings.Contains(html, strings.Split(test.err.Error(), "\n")[0]) {
+				t.Fatalf("error cause was lost: %s", html)
 			}
 		})
 	}
@@ -321,23 +284,13 @@ func TestPreparationAssociatesInputErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			request := httptest.NewRequest(http.MethodPost, "http://localhost/api/processes/example/plan",
-				strings.NewReader(`{"input1":"2","input2":"51"}`))
-			request.Header.Set("Origin", "http://localhost")
-			response := httptest.NewRecorder()
-			server.handlePrepareProcessRun("example", response, request)
-			var result struct {
-				Error   string `json:"error"`
-				Kind    string `json:"kind"`
-				InputID string `json:"inputId"`
-			}
-			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
-				t.Fatal(err)
-			}
-			if response.Code != http.StatusBadRequest || result.Kind != "input" || result.InputID != test.inputID ||
-				result.Error != "prepare: choose at most 50 dimensions" || store.count() != 0 {
+			response := serveForm(t, server, "/processes/example", "action=prepare&input1=2&input2=51")
+			html := response.Body.String()
+			if response.Code != http.StatusBadRequest || !strings.Contains(html, "prepare: choose at most 50 dimensions") ||
+				strings.Contains(html, `id="error-input2"`) != (test.inputID == "input2") ||
+				strings.Contains(html, `id="error-input1"`) || store.count() != 0 {
 
-				t.Fatalf("status=%d, response=%#v, records=%d", response.Code, result, store.count())
+				t.Fatalf("status=%d, body=%s, records=%d", response.Code, html, store.count())
 			}
 		})
 	}
@@ -358,10 +311,7 @@ func TestBlockingPreflightPreventsPreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "http://localhost/api/processes/example/plan", strings.NewReader(`{}`))
-	request.Header.Set("Origin", "http://localhost")
-	server.handlePrepareProcessRun("example", response, request)
+	response := serveForm(t, server, "/processes/example", "action=prepare")
 	if response.Code != http.StatusPreconditionFailed || store.count() != 0 {
 		t.Fatalf("prepare status = %d, records = %d", response.Code, store.count())
 	}
@@ -389,7 +339,7 @@ func TestProcessRunCreationFailurePreventsExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := prepareExample(t, server)
-	response := startExample(t, server, plan.Execution.PlanDigest)
+	response := startExample(t, server, plan.PlanDigest)
 	if response.Code != http.StatusInternalServerError || executed.Load() || store.count() != 0 {
 		t.Fatalf("status = %d, executed = %v, records = %d", response.Code, executed.Load(), store.count())
 	}
@@ -426,7 +376,7 @@ func TestOpeningIncompleteProcessRunRequiresExplicitResume(t *testing.T) {
 	server.Handler().ServeHTTP(
 		response,
 		authenticatedRequest(
-			t, server, http.MethodGet, "/api/releases/"+strconv.Itoa(record.ID)+"/view", "",
+			t, server, http.MethodGet, "/releases/"+strconv.Itoa(record.ID), "",
 		),
 	)
 	if response.Code != http.StatusOK {
@@ -442,16 +392,9 @@ func TestOpeningIncompleteProcessRunRequiresExplicitResume(t *testing.T) {
 	if stored.Revision != record.Revision {
 		t.Fatal("viewing the saved graph wrote a checkpoint")
 	}
-	resumed := httptest.NewRecorder()
-	body, err := json.Marshal(webview.ReleaseStartRequest{
-		PlanDigest: state.Digest, Confirmed: true, Revision: record.Revision, RecordID: record.ID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	server.Handler().ServeHTTP(resumed, authenticatedRequest(t, server, http.MethodPost,
-		"/api/processes/example/resume", string(body)))
-	if resumed.Code != http.StatusAccepted {
+	resumed := serveForm(t, server, "/releases/"+strconv.Itoa(record.ID),
+		fmt.Sprintf("digest=%s&confirmed=yes&revision=%d", state.Digest, record.Revision))
+	if resumed.Code != http.StatusSeeOther {
 		t.Fatalf("resume status = %d, body = %s", resumed.Code, resumed.Body.String())
 	}
 	store.waitForCompleted(t, 1)
@@ -491,6 +434,20 @@ func authenticatedRequest(t *testing.T, server *Server, method, path, body strin
 	return request
 }
 
+func formRequest(t *testing.T, server *Server, path, body string) *http.Request {
+	t.Helper()
+	request := authenticatedRequest(t, server, http.MethodPost, path, body)
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return request
+}
+
+func serveForm(t *testing.T, server *Server, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, formRequest(t, server, path, body))
+	return response
+}
+
 func waitForSignal(t *testing.T, signal <-chan struct{}) {
 	t.Helper()
 	select {
@@ -520,7 +477,7 @@ func assertProcessReadResponsive(t *testing.T, server *Server, path string) <-ch
 	return done
 }
 
-func TestProcessPlanResponseDoesNotBlockStateReads(t *testing.T) {
+func TestProcessPageResponseDoesNotBlockOtherReads(t *testing.T) {
 	process := exampleProcess()
 	server, err := New(
 		context.Background(), WithProcesses(newFakeProcessGroup(process)),
@@ -536,7 +493,7 @@ func TestProcessPlanResponseDoesNotBlockStateReads(t *testing.T) {
 		entered:          make(chan struct{}),
 		release:          release,
 	}
-	request := authenticatedRequest(t, server, http.MethodGet, "/api/processes/example/plan", "")
+	request := authenticatedRequest(t, server, http.MethodGet, "/processes/example", "")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -551,13 +508,15 @@ func TestProcessPlanResponseDoesNotBlockStateReads(t *testing.T) {
 		}
 	})
 	waitForSignal(t, writer.entered)
-	reader = assertProcessReadResponsive(t, server, "/api/processes/example/state")
+	reader = assertProcessReadResponsive(t, server, "/processes/example")
 }
 
 func TestConcurrentPreparationKeepsPlansIndependent(t *testing.T) {
 	one, two := exampleProcess(), exampleProcess()
 	one.definition = testProcessDefinition("one")
 	two.definition = testProcessDefinition("two")
+	one.plan.Subtitle = "First process plan"
+	two.plan.Subtitle = "Second process plan"
 	server, err := New(
 		context.Background(), WithProcesses(newFakeProcessGroup(one, two)),
 		WithReleaseRunStore(newMemoryProcessRunStore()),
@@ -573,7 +532,7 @@ func TestConcurrentPreparationKeepsPlansIndependent(t *testing.T) {
 		entered:          make(chan struct{}),
 		release:          release,
 	}
-	first := authenticatedRequest(t, server, http.MethodPost, "/api/processes/one/plan", `{}`)
+	first := formRequest(t, server, "/processes/one", "action=prepare")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -581,26 +540,21 @@ func TestConcurrentPreparationKeepsPlansIndependent(t *testing.T) {
 	}()
 	t.Cleanup(func() { unblock(); <-done })
 	waitForSignal(t, writer.entered)
-	second := httptest.NewRecorder()
-	server.Handler().ServeHTTP(second, authenticatedRequest(t, server, http.MethodPost, "/api/processes/two/plan", `{}`))
+	second := serveForm(t, server, "/processes/two", "action=prepare")
 	if second.Code != http.StatusOK {
 		t.Fatalf("second preparation: status = %d, body = %s", second.Code, second.Body.String())
 	}
 	unblock()
 	<-done
-	for _, processID := range []string{"one", "two"} {
+	for processID, subtitle := range map[string]string{"one": one.plan.Subtitle, "two": two.plan.Subtitle} {
 		response := httptest.NewRecorder()
-		path := "/api/processes/" + processID + "/plan"
+		path := "/processes/" + processID
 		server.Handler().ServeHTTP(response, authenticatedRequest(t, server, http.MethodGet, path, ""))
 		if response.Code != http.StatusOK {
 			t.Fatalf("%s plan: status = %d, body = %s", processID, response.Code, response.Body.String())
 		}
-		var plan webview.ProcessRunResponse[*contract.Plan]
-		if err := json.Unmarshal(response.Body.Bytes(), &plan); err != nil {
-			t.Fatal(err)
-		}
-		if plan.VariantID != processID {
-			t.Fatalf("%s plan belongs to %q", processID, plan.VariantID)
+		if !strings.Contains(response.Body.String(), subtitle) {
+			t.Fatalf("%s page did not render %q", processID, subtitle)
 		}
 	}
 }
@@ -641,30 +595,17 @@ func TestConfiguredProcessesCanRunConcurrently(t *testing.T) {
 	t.Cleanup(releaseRuns)
 
 	for _, processID := range []string{"one", "two"} {
-		planResponse := httptest.NewRecorder()
-		planPath := "/api/processes/" + processID + "/plan"
-		server.Handler().ServeHTTP(
-			planResponse,
-			authenticatedRequest(t, server, http.MethodPost, planPath, `{}`),
-		)
+		path := "/processes/" + processID
+		planResponse := serveForm(t, server, path, "action=prepare")
 		if planResponse.Code != http.StatusOK {
 			t.Fatalf("prepare %s: status = %d, body = %s", processID, planResponse.Code, planResponse.Body.String())
 		}
-		var plan webview.ProcessRunResponse[*contract.Plan]
-		if err := json.Unmarshal(planResponse.Body.Bytes(), &plan); err != nil {
-			t.Fatal(err)
+		plan, found := server.runs.Current(processID)
+		if !found {
+			t.Fatalf("no prepared plan for %s", processID)
 		}
-		startBody, err := json.Marshal(webview.ReleaseStartRequest{PlanDigest: plan.Execution.PlanDigest, Confirmed: true})
-		if err != nil {
-			t.Fatal(err)
-		}
-		startResponse := httptest.NewRecorder()
-		startPath := "/api/processes/" + processID + "/start"
-		server.Handler().ServeHTTP(
-			startResponse,
-			authenticatedRequest(t, server, http.MethodPost, startPath, string(startBody)),
-		)
-		if startResponse.Code != http.StatusAccepted {
+		startResponse := serveForm(t, server, path, "action=start&confirmed=yes&digest="+plan.PlanDigest)
+		if startResponse.Code != http.StatusSeeOther {
 			t.Fatalf("start %s: status = %d, body = %s", processID, startResponse.Code, startResponse.Body.String())
 		}
 		waitForSignal(t, entered[processID])
