@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/go-infra/goldentest"
@@ -20,6 +21,7 @@ func TestBuildResultsDirectoryInfo_GoldenCreateSummary(t *testing.T) {
 		"1.17-build",
 		"1.23dev-publish",
 		"1.23dev-missing-publish",
+		"windows-catalog",
 	}
 	for _, tt := range tests {
 		t.Run(tt, func(t *testing.T) {
@@ -63,6 +65,30 @@ func TestBuildResultsDirectoryInfo_GoldenCreateSummary(t *testing.T) {
 
 			goldentest.Check(t, "result.golden.txt", string(resultData))
 		})
+	}
+}
+
+func TestWindowsCatalogErrors(t *testing.T) {
+	dir := t.TempDir()
+	const zip = "go.windows-arm64.zip"
+	if err := os.WriteFile(filepath.Join(dir, zip+".cat"), nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	b := BuildResultsDirectoryInfo{ArtifactsDir: dir}
+	if _, err := b.CreateSummary(); err == nil || !strings.Contains(err.Error(), "no matching ZIP") {
+		t.Fatalf("expected an orphan catalog error, got %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, zip), nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	b.DestinationManifest = filepath.Join(dir, "manifest.json")
+	const manifest = `{"Published":[{"FileName":"go.windows-arm64.zip","Url":"https://example.org/go.windows-arm64.zip"},{"FileName":"go.windows-arm64.zip.cat","Url":""}]}`
+	if err := os.WriteFile(b.DestinationManifest, []byte(manifest), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.CreateSummary(); err == nil || !strings.Contains(err.Error(), `no URL found for "go.windows-arm64.zip.cat"`) {
+		t.Fatalf("expected a missing catalog URL error, got %v", err)
 	}
 }
 

@@ -117,9 +117,10 @@ func (b BuildAssets) GoVersion() *goversion.GoVersion {
 // archiving infra is stored in each release branch to make it local to the code it operates on and
 // less likely to unintentionally break, so some of that information is duplicated here.
 var (
-	archiveSuffixes = []string{".tar.gz", ".zip"}
-	checksumSuffix  = ".sha256"
-	signatureSuffix = ".sig"
+	archiveSuffixes    = []string{".tar.gz", ".zip"}
+	checksumSuffix     = ".sha256"
+	pgpSignatureSuffix = ".sig"
+	catalogSuffix      = ".cat"
 )
 
 // BuildResultsDirectoryInfo points to locations in the filesystem that contain a Go build from
@@ -128,8 +129,7 @@ type BuildResultsDirectoryInfo struct {
 	// SourceDir is the path to the source code that was built. This is checked for files that
 	// indicate what version of Go was built.
 	SourceDir string
-	// ArtifactsDir is the path to the directory that contains the artifacts (.tar.gz, .zip,
-	// .sha256) that were built.
+	// ArtifactsDir contains the archives and their checksum, PGP signature, and Windows catalog files.
 	ArtifactsDir string
 	// DestinationURL is the URL where the assets will be uploaded, if this is an internal build
 	// that will be published somewhere. This lets us include the final URL in the build asset data
@@ -197,7 +197,7 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 		}
 
 		getURL = func(name string) (string, error) {
-			if file, ok := byFilename[name]; ok {
+			if file, ok := byFilename[name]; ok && file.URL != "" {
 				return file.URL, nil
 			}
 			return "", fmt.Errorf("no URL found for %q", name)
@@ -246,13 +246,26 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 				continue
 			}
 
-			// Is it a signature file?
-			if associatedName, ok := stringutil.CutSuffix(e.Name(), signatureSuffix); ok {
+			// Is it a PGP signature file?
+			if associatedName, ok := stringutil.CutSuffix(e.Name(), pgpSignatureSuffix); ok {
 				a := getOrCreateArch(associatedName)
 
 				a.PGPSignatureURL, err = getURL(e.Name())
 				if err != nil {
 					return nil, fmt.Errorf("unable to get URL for signature file %q: %w", e.Name(), err)
+				}
+				continue
+			}
+
+			if associatedName, ok := strings.CutSuffix(e.Name(), catalogSuffix); ok {
+				// ReadDir sorts by filename, so the ZIP precedes its catalog.
+				a := archMap[associatedName]
+				if a == nil {
+					return nil, fmt.Errorf("catalog %q has no matching ZIP", e.Name())
+				}
+				a.AuthenticodeCatalogURL, err = getURL(e.Name())
+				if err != nil {
+					return nil, fmt.Errorf("unable to get URL for catalog %q: %w", e.Name(), err)
 				}
 				continue
 			}
@@ -334,11 +347,8 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 // assets.json file should be used for the canonical version information.
 func CutToolsetFileParts(filename string) (prefix, platform, ext string, ok bool) {
 	for _, archiveExt := range archiveSuffixes {
-		for _, ext := range []string{
-			archiveExt,
-			archiveExt + checksumSuffix,
-			archiveExt + signatureSuffix,
-		} {
+		for _, suffix := range []string{"", checksumSuffix, pgpSignatureSuffix, catalogSuffix} {
+			ext := archiveExt + suffix
 			preExt, ok := stringutil.CutSuffix(filename, ext)
 			if !ok {
 				continue
@@ -346,6 +356,9 @@ func CutToolsetFileParts(filename string) (prefix, platform, ext string, ok bool
 			// A platform may be "linux-amd64", "src", etc.
 			prefix, platform, ok := stringutil.CutLast(preExt, ".")
 			if !ok {
+				continue
+			}
+			if suffix == catalogSuffix && (archiveExt != ".zip" || !strings.HasPrefix(platform, "windows-")) {
 				continue
 			}
 			return prefix, platform, ext, true

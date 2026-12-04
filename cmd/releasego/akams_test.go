@@ -24,6 +24,10 @@ func Test_createLinkPairs(t *testing.T) {
 				Env: &dockerversions.ArchEnv{GOOS: "linux", GOARCH: "amd64"},
 				URL: "https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz",
 			},
+			{
+				Env: &dockerversions.ArchEnv{GOOS: "windows", GOARCH: "amd64"},
+				URL: "https://example.org/golang/build/1234.10/go.1234.10.windows-amd64.zip",
+			},
 		},
 		GoSrcURL: "https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz",
 	}
@@ -34,9 +38,10 @@ func Test_createLinkPairs(t *testing.T) {
 		Version: "1.22.3-1",
 		Arches: []*dockerversions.Arch{
 			{
-				Env:               &dockerversions.ArchEnv{GOOS: "windows", GOARCH: "amd64"},
-				URL:               "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/62f44/go1.23-90bcc55-20240626.1.windows-amd64.zip",
-				SHA256ChecksumURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/41bc5/go1.23-90bcc55-20240626.1.windows-amd64.zip.sha256",
+				Env:                    &dockerversions.ArchEnv{GOOS: "windows", GOARCH: "amd64"},
+				URL:                    "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/62f44/go1.23-90bcc55-20240626.1.windows-amd64.zip",
+				SHA256ChecksumURL:      "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/41bc5/go1.23-90bcc55-20240626.1.windows-amd64.zip.sha256",
+				AuthenticodeCatalogURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/13ca7/go1.23-90bcc55-20240626.1.windows-amd64.zip.cat",
 			},
 			{
 				Env:               &dockerversions.ArchEnv{GOOS: "linux", GOARCH: "amd64"},
@@ -104,6 +109,8 @@ func Test_makeFloatingFilename(t *testing.T) {
 		// Fail with bad inputs.
 		{"nothing before platform", args{"windows-amd64.zip", "1.23.0"}, "", true},
 		{"unrecognized extension", args{"go1.23.linux-amd64.gz", "1.23.0"}, "", true},
+		{"non-Windows catalog", args{"go1.23.linux-amd64.zip.cat", "1.23.0"}, "", true},
+		{"non-ZIP catalog", args{"go1.23.windows-arm64.tar.gz.cat", "1.23.0"}, "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
