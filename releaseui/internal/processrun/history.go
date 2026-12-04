@@ -83,7 +83,7 @@ func publishedReleaseStatus(view *runstore.View) string {
 	return string(view.Status)
 }
 
-// View reads published data without loading a checkpoint and includes local progress when available.
+// View reads published data without loading a checkpoint and includes local progress or an unsaved outcome.
 func (h *History) View(ctx context.Context, id int) (webview.ReleaseViewResponse[*runstore.ViewRecord], error) {
 	record, err := h.reader.GetView(ctx, id)
 	if err != nil {
@@ -93,7 +93,10 @@ func (h *History) View(ctx context.Context, id int) (webview.ReleaseViewResponse
 		return webview.ReleaseViewResponse[*runstore.ViewRecord]{}, newError(ErrorStore, err)
 	}
 	result := webview.ReleaseViewResponse[*runstore.ViewRecord]{Record: record, Status: string(record.View.Status)}
-	if runner, live := h.manager.ReleaseRunner(id); live {
+	if runner, outcome := h.manager.localReleaseProgress(id); outcome != nil {
+		result.Status = resultUncertain
+		result.UnsavedOutcome = outcome
+	} else if runner != nil {
 		snapshot := runner.Snapshot()
 		result.Live = &snapshot
 	} else if record.View.Status == runstore.StatusRunning {

@@ -473,6 +473,40 @@ func TestStaleReleaseResumesThroughPage(t *testing.T) {
 	}
 }
 
+func TestUnsavedFinalOutcomeIsShownOnPageAndEndsProgressStream(t *testing.T) {
+	finalRelease := make(chan struct{})
+	close(finalRelease)
+	store := &shutdownTestStore{
+		memoryProcessRunStore: newMemoryProcessRunStore(),
+		finalStarted:          make(chan struct{}),
+		finalRelease:          finalRelease,
+		finalErr:              errors.New("final save failed"),
+	}
+	ui := newTestUI(t, WithReleaseRunStore(store))
+	ui.client.Timeout = 10 * time.Second
+	prepared := prepareExample(t, ui.server)
+	response := startExample(t, ui.server, prepared.PlanDigest)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("start status = %d, body = %s", response.Code, response.Body)
+	}
+	waitForSignal(t, store.finalStarted)
+	deadline := time.Now().Add(5 * time.Second)
+	for ui.server.runs.Running("example") && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if ui.server.runs.Running("example") {
+		t.Fatal("release did not finish")
+	}
+	for _, path := range []string{"/releases/1", "/releases/1/events"} {
+		body := getReleasePage(t, ui, path)
+		if !strings.Contains(body, `data-status="uncertain"`) ||
+			!strings.Contains(body, "final save failed") || !strings.Contains(body, "1 / 1 complete") ||
+			strings.Contains(body, `data-events=`) || strings.Contains(body, "Resume release") {
+			t.Fatalf("GET %s did not show a terminal unsaved outcome: %s", path, body)
+		}
+	}
+}
+
 func getReleasePage(t *testing.T, ui *testUI, path string) string {
 	t.Helper()
 	response, err := ui.client.Get(ui.http.URL + path)

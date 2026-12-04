@@ -54,6 +54,10 @@ func (p releasePage) ShowSuccessfulSteps() bool {
 	return p.Release.Status == string(runstore.StatusSucceeded) && p.Progress.Complete == len(p.Progress.Steps)
 }
 
+func (p releasePage) StreamsProgress() bool {
+	return p.Release.UnsavedOutcome == nil && p.Release.Record.View.Status == runstore.StatusRunning
+}
+
 type progressView struct {
 	coordinator.Snapshot
 	Complete int
@@ -98,6 +102,9 @@ func readPageForm(response http.ResponseWriter, request *http.Request) bool {
 }
 
 func releaseProgress(release webview.ReleaseViewResponse[*runstore.ViewRecord]) progressView {
+	if release.UnsavedOutcome != nil {
+		return summarizeProgress(*release.UnsavedOutcome)
+	}
 	if release.Live != nil {
 		return summarizeProgress(*release.Live)
 	}

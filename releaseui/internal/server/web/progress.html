@@ -42,13 +42,15 @@
 {{end}}
 
 {{define "release-progress"}}
-<div id="release-progress"{{if eq .Release.Record.View.Status "running"}} data-events="/releases/{{.Release.Record.ID}}/events"{{end}}{{if .ShowSuccessfulSteps}} data-show-successful-steps{{end}}>
+<div id="release-progress"{{if .StreamsProgress}} data-events="/releases/{{.Release.Record.ID}}/events"{{end}}{{if .ShowSuccessfulSteps}} data-show-successful-steps{{end}}>
   {{$view := .Release.Record.View}}
   <p>
     <span class="status-badge" data-status="{{.Release.Status}}">{{statusText .Release.Status}}</span>
     {{if .Release.Live}}Live progress · {{end}}Last published <time datetime="{{$view.UpdatedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{$view.UpdatedAt.UTC.Format "2006-01-02 15:04:05 UTC"}}</time>
   </p>
-  {{if eq .Release.Status "stale"}}
+  {{if .Release.UnsavedOutcome}}
+  <p class="execution-warning">The final result was not saved. This server will not resume from the older checkpoint. Check any external builds or workflows before taking further action.</p>
+  {{else if eq .Release.Status "stale"}}
   <p class="execution-warning">No heartbeat has been saved for at least a minute. External work may still be running.</p>
   {{else if eq .Release.Status "saved"}}
   <p class="execution-warning">The release runner stopped. External work may still be running.</p>

@@ -46,6 +46,9 @@ External builds and workflows keep running.
 If the UI shows **Interrupted** or **Probably interrupted**, check the build or workflow before resuming.
 To continue, review the saved release, check the authorization box, and select **Resume release** if available.
 
+If the server cannot save the final result, the release page shows **uncertain** and blocks resume from the older checkpoint on that server.
+This warning is kept only in memory, so check the external build or workflow before resuming from another server or after a restart.
+
 If a card says **Cannot open in this session**, check **Technical details** or open the tracking item.
 The UI may not be able to read records from older prototype builds.
 

@@ -48,17 +48,18 @@ type processSession struct {
 	selectionMu sync.Mutex
 	mu          sync.Mutex
 
-	steps        []*coordinator.Step
-	runner       *coordinator.StepRunner
-	run          contract.Run
-	state        *runstore.State
-	plan         *contract.Plan
-	record       *runstore.Record
-	running      bool
-	checkpointer *processCheckpointer
-	stopping     bool
-	done         chan struct{}
-	shutdownErr  error
+	steps           []*coordinator.Step
+	runner          *coordinator.StepRunner
+	run             contract.Run
+	state           *runstore.State
+	plan            *contract.Plan
+	record          *runstore.Record
+	running         bool
+	checkpointer    *processCheckpointer
+	stopping        bool
+	done            chan struct{}
+	shutdownErr     error
+	unsavedOutcomes map[int]coordinator.Snapshot
 }
 
 type processRunUpdate struct {
@@ -205,18 +206,23 @@ func (s *Manager) Running(processID string) bool {
 	return session.running
 }
 
-// ReleaseRunner returns the local runner for this record, never a later run of its process.
-func (s *Manager) ReleaseRunner(id int) (*coordinator.StepRunner, bool) {
+// localReleaseProgress returns the active runner or an unsaved final outcome for this record.
+func (s *Manager) localReleaseProgress(id int) (*coordinator.StepRunner, *coordinator.Snapshot) {
 	for _, session := range s.sessions {
 		session.mu.Lock()
+		if outcome, ok := session.unsavedOutcomes[id]; ok {
+			session.mu.Unlock()
+			snapshot := outcome.Clone()
+			return nil, &snapshot
+		}
 		if session.running && session.checkpointer != nil && session.record != nil && session.record.ID == id {
 			runner := session.runner
 			session.mu.Unlock()
-			return runner, true
+			return runner, nil
 		}
 		session.mu.Unlock()
 	}
-	return nil, false
+	return nil, nil
 }
 
 // Preflight checks whether processID is ready to plan and execute.
@@ -561,7 +567,7 @@ func (s *Manager) finishProcessRun(
 		saveErr = fmt.Errorf("persist release outcome: %w", saveErr)
 	}
 	update.runner.SetCheckpointError(saveErr)
-	publishErr := session.publishOutcome(update, record, saveErr)
+	publishErr := session.publishOutcome(update, record, graph, saveErr)
 	if publishErr != nil {
 		publishErr = fmt.Errorf("publish release outcome: %w", publishErr)
 	}
@@ -676,6 +682,9 @@ func (s *processSession) reserveStart(start webview.ReleaseStartRequest, saved *
 		return nil, newError(ErrorConflict, errors.New("a workflow is already running"))
 	}
 	if saved != nil {
+		if _, unsaved := s.unsavedOutcomes[saved.ID]; unsaved {
+			return nil, newError(ErrorConflict, errors.New("this server could not save the final release outcome; cannot resume from the older checkpoint"))
+		}
 		if s.state != nil && (!localserver.Equal(s.state.Digest, saved.Run.Digest) ||
 			s.record != nil && s.record.ID != saved.ID) {
 
@@ -771,6 +780,7 @@ func (s *processSession) publishCheckpoint(update *processRunUpdate, record *run
 func (s *processSession) publishOutcome(
 	update *processRunUpdate,
 	record *runstore.Record,
+	graph coordinator.Snapshot,
 	saveErr error,
 ) error {
 	s.mu.Lock()
@@ -782,6 +792,11 @@ func (s *processSession) publishOutcome(
 	if saveErr != nil {
 		state.Complete = true
 		state.Result = resultUncertain
+		graph.CheckpointError = saveErr.Error()
+		if s.unsavedOutcomes == nil {
+			s.unsavedOutcomes = make(map[int]coordinator.Snapshot)
+		}
+		s.unsavedOutcomes[s.record.ID] = graph
 	} else {
 		s.record = record
 		state = record.Run

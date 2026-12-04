@@ -181,6 +181,8 @@ type ReleaseViewResponse[T any] struct {
 	Status string `json:"status"`
 	// Live is present only for this record's local runner.
 	Live *coordinator.Snapshot `json:"live,omitempty"`
+	// UnsavedOutcome is the local final progress when saving the outcome failed.
+	UnsavedOutcome *coordinator.Snapshot `json:"unsavedOutcome,omitempty"`
 }
 
 // ReleaseRecordExport is the portable representation of a durable release record.

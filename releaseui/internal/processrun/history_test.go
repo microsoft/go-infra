@@ -683,6 +683,50 @@ func TestDisplayFailureKeepsExecutionRunningAndRetries(t *testing.T) {
 	})
 }
 
+func TestUnsavedOutcomePreventsResumeAfterPreparingAnotherRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		manager, store, _, executions, cancel := publishedTestManager(t, release)
+		defer cancel()
+		ctx := t.Context()
+		request := webview.ReleaseStartRequest{
+			RecordID: 1, Revision: store.record.Revision, PlanDigest: store.record.Run.Digest, Confirmed: true,
+		}
+		if _, err := manager.Resume(ctx, "example", request); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		store.updateErr = errors.New("final save failed")
+		close(release)
+		synctest.Wait()
+		// Make the saved reservation stale enough that it would otherwise be resumable.
+		store.record.UpdatedAt = time.Now().Add(-2 * staleHeartbeatTimeout)
+		store.view.UpdatedAt = store.record.UpdatedAt
+		request.Revision = store.record.Revision
+		if _, err := manager.Prepare(ctx, "example", json.RawMessage(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		view, err := manager.History().View(ctx, request.RecordID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.CanResume || view.Status != resultUncertain || view.UnsavedOutcome == nil ||
+			view.UnsavedOutcome.Active || !strings.Contains(view.UnsavedOutcome.CheckpointError, store.updateErr.Error()) {
+			t.Fatalf("release view lost the unsaved outcome: %#v", view)
+		}
+		// Restore writes so a missing guard would allow a second execution.
+		store.updateErr = nil
+		_, err = manager.Resume(ctx, "example", request)
+		var runErr *Error
+		if !errors.As(err, &runErr) || runErr.Kind != ErrorConflict || !strings.Contains(err.Error(), "older checkpoint") {
+			t.Fatalf("resume error = %v, want conflict for unsaved outcome", err)
+		}
+		if executions.Load() != 1 {
+			t.Fatalf("executions = %d, want 1", executions.Load())
+		}
+	})
+}
+
 func publishedTestManager(
 	t *testing.T, release <-chan struct{},
 ) (*Manager, *testStore, *atomic.Int32, *atomic.Int32, context.CancelFunc) {

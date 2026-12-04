@@ -305,9 +305,8 @@ func (s *Server) handleReleaseEvents(response http.ResponseWriter, request *http
 			return
 		}
 		var rendered bytes.Buffer
-		if err := pages.ExecuteTemplate(&rendered, "release-progress", releasePage{
-			Release: view, Progress: releaseProgress(view),
-		}); err != nil {
+		page := releasePage{Release: view, Progress: releaseProgress(view)}
+		if err := pages.ExecuteTemplate(&rendered, "release-progress", page); err != nil {
 			writeReleaseEvent(response, flusher, "progress-error", err.Error())
 			return
 		}
@@ -316,7 +315,7 @@ func (s *Server) handleReleaseEvents(response http.ResponseWriter, request *http
 			return
 		}
 		last = html
-		if view.Record.View.Status != runstore.StatusRunning {
+		if !page.StreamsProgress() {
 			return
 		}
 		select {
