@@ -52,6 +52,10 @@ type Arch struct {
 	// PGPSignatureURL is the download URL for the artifact's PGP signature. An empty value
 	// indicates URL with ".sig" appended.
 	PGPSignatureURL string `json:"pgpSignatureUrl,omitempty"`
+
+	// AuthenticodeCatalogURL is the download URL of the signed catalog for a Windows ZIP.
+	// It is empty if the build did not publish a catalog.
+	AuthenticodeCatalogURL string `json:"authenticodeCatalogUrl,omitempty"`
 }
 
 // ArchEnv identifies the Go target environment for a binary artifact.

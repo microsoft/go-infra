@@ -78,6 +78,9 @@ func appendReleaseURLs(urls []string, assets *buildassets.BuildAssets, assetJSON
 		} else {
 			urls = append(urls, a.PGPSignatureURL)
 		}
+		if a.AuthenticodeCatalogURL != "" {
+			urls = append(urls, a.AuthenticodeCatalogURL)
+		}
 	}
 	if !addedSrc {
 		// If there wasn't a source archive in the "arches" section, apply a URL suffix convention.

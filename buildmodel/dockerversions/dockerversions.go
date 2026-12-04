@@ -90,6 +90,10 @@ type Arch struct {
 	//
 	// If not specified, the file can be reached by appending ".sig" to the URL.
 	PGPSignatureURL string `json:"pgpSignatureUrl,omitempty"`
+
+	// AuthenticodeCatalogURL is the download URL of the signed catalog for a Windows ZIP.
+	// It is empty if the build did not publish a catalog.
+	AuthenticodeCatalogURL string `json:"authenticodeCatalogUrl,omitempty"`
 }
 
 // ArchEnv is the environment an artifact is expected to be useful in.

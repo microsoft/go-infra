@@ -69,7 +69,7 @@ type LatestLink struct {
 	// artifact has no checksum file.
 	ChecksumURL string `json:"checksumURL,omitempty"`
 
-	// SignatureURL is the aka.ms URL for the artifact's signature file. SignatureURL is empty if
-	// the artifact has no signature file.
+	// SignatureURL is the aka.ms URL for the artifact's PGP signature. It is empty if the
+	// artifact has no PGP signature link.
 	SignatureURL string `json:"signatureURL,omitempty"`
 }

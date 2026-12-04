@@ -1,0 +1,28 @@
+{
+  "branch": "placeholder-branch",
+  "buildId": "placeholder-build-id",
+  "version": "main-1",
+  "arches": [
+    {
+      "env": {
+        "GOARCH": "amd64",
+        "GOOS": "windows"
+      },
+      "sha256": "",
+      "url": "https://example.org/a/go1.27.windows-amd64.zip"
+    },
+    {
+      "env": {
+        "GOARCH": "arm64",
+        "GOOS": "windows"
+      },
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "url": "https://example.org/b/go1.27.windows-arm64.zip",
+      "sha256ChecksumUrl": "https://example.org/d/go1.27.windows-arm64.zip.sha256",
+      "pgpSignatureUrl": "https://example.org/e/go1.27.windows-arm64.zip.sig",
+      "authenticodeCatalogUrl": "https://example.org/c/go1.27.windows-arm64.zip.cat"
+    }
+  ],
+  "goSrcURL": "",
+  "goSrcSHA256": ""
+}
