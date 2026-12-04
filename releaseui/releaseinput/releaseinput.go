@@ -44,6 +44,25 @@ func (s *Set) Validate() error {
 
 // PositiveIntVar binds target to a positive integer field.
 func (s *Set) PositiveIntVar(target *int, options FieldOptions) {
+	s.bind(target, "number", options, func(value string) error {
+		number, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || number == 0 || uint64(int(number)) != number {
+			return fmt.Errorf("input %q must be a positive integer", options.Label)
+		}
+		*target = int(number)
+		return nil
+	})
+}
+
+// StringVar binds target to a text field and trims surrounding whitespace.
+func (s *Set) StringVar(target *string, options FieldOptions) {
+	s.bind(target, "text", options, func(value string) error {
+		*target = value
+		return nil
+	})
+}
+
+func (s *Set) bind(target any, fieldType string, options FieldOptions, set func(string) error) {
 	if s.err != nil {
 		return
 	}
@@ -51,7 +70,7 @@ func (s *Set) PositiveIntVar(target *int, options FieldOptions) {
 		s.err = fmt.Errorf("input %d has an empty label", len(s.bindings)+1)
 		return
 	}
-	if target == nil {
+	if reflect.ValueOf(target).IsNil() {
 		s.err = fmt.Errorf("input %q has a nil target", options.Label)
 		return
 	}
@@ -59,7 +78,7 @@ func (s *Set) PositiveIntVar(target *int, options FieldOptions) {
 	s.bindings = append(s.bindings, inputBinding{
 		target: target,
 		definition: webview.Input{
-			ID: id, Type: "number", Label: options.Label,
+			ID: id, Type: fieldType, Label: options.Label,
 			Description: options.Description, Placeholder: options.Placeholder,
 		},
 		set: func(raw json.RawMessage) error {
@@ -67,12 +86,7 @@ func (s *Set) PositiveIntVar(target *int, options FieldOptions) {
 			if err := json.Unmarshal(raw, &value); err != nil {
 				return fmt.Errorf("input %q must be a string", options.Label)
 			}
-			number, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
-			if err != nil || number == 0 || uint64(int(number)) != number {
-				return fmt.Errorf("input %q must be a positive integer", options.Label)
-			}
-			*target = int(number)
-			return nil
+			return set(strings.TrimSpace(value))
 		},
 	})
 }

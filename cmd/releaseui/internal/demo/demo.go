@@ -26,8 +26,8 @@ const stateSchema = "2026-11-9-estimate"
 
 type processGroup struct{}
 
-// NewProcess creates a demo process group for live testing. It includes two
-// independent processes that can run at the same time to test concurrency.
+// NewProcess creates a group of simulated releases for testing the UI and
+// functionality.
 func NewProcess() contract.ProcessGroup {
 	return &processGroup{}
 }
@@ -43,6 +43,7 @@ func (g *processGroup) Processes() []contract.Process {
 	return []contract.Process{
 		&process{id: "demo-science-" + stateSchema},
 		&process{id: "demo-bad-science-" + stateSchema, rebel: true},
+		releaseAgentProcess{},
 	}
 }
 

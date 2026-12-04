@@ -17,7 +17,121 @@ import (
 
 	"github.com/microsoft/go-infra/releaseui/contract"
 	"github.com/microsoft/go-infra/releaseui/coordinator"
+	"github.com/microsoft/go-infra/releaseui/releaseinput"
+	"github.com/microsoft/go-infra/releaseui/snapshot"
 )
+
+func TestReleaseAgentDemo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var process contract.Process
+		for _, candidate := range NewProcess().Processes() {
+			if candidate.Definition().ID == "demo-fake-go-process" {
+				process = candidate
+				break
+			}
+		}
+		if process == nil {
+			t.Fatal("release-agent demo is not registered")
+		}
+		var fields releaseinput.Set
+		form := process.InputForm(&fields)
+		if err := fields.Parse([]byte(`{"input1":" 1.21.3-5 , 1.20.10-1,1.19.13-2 "}`)); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := process.Prepare(t.Context(), form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := process.Load(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !run.TakeView().Test {
+			t.Fatal("simulated release would not be tracked as a test")
+		}
+		steps, err := run.Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dependencies := make(map[string][]string)
+		for _, step := range steps {
+			for _, dependency := range step.DependsOn {
+				dependencies[step.Name] = append(dependencies[step.Name], dependency.Name)
+			}
+		}
+		for name, want := range map[string][]string{
+			"Artifacts ready to publish (1.21.3-5)":   {"Wait for official build (1.21.3-5)", "Wait for innerloop build (1.21.3-5)"},
+			"Create GitHub release (1.20.10-1)":       {"Create GitHub tag (1.20.10-1)", "Download asset metadata (1.20.10-1)", "Download artifacts (1.20.10-1)"},
+			"All releases and go-images PRs complete": {"Release and go-images PR complete (1.21.3-5)", "Release and go-images PR complete (1.20.10-1)", "Release and go-images PR complete (1.19.13-2)"},
+			"Complete": {"External publish complete (1.21.3-5)", "External publish complete (1.20.10-1)", "External publish complete (1.19.13-2)", "Check published image version", "Create blog post Markdown"},
+		} {
+			if got := dependencies[name]; !slices.Equal(got, want) {
+				t.Errorf("%s dependencies = %v, want %v", name, got, want)
+			}
+		}
+		runner, err := coordinator.NewStepRunner(steps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := runner.Execute(t.Context(), steps); err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range runner.Snapshot().Steps {
+			if step.Status !=
+				coordinator.StepStatusSucceeded {
+
+				t.Errorf("%s ended with status %s", step.Name, step.Status)
+			}
+		}
+	})
+}
+
+func TestReleaseAgentDemoRejectsInvalidVersions(t *testing.T) {
+	process := releaseAgentProcess{}
+	for _, tt := range []struct {
+		name, text string
+		saved      []string
+	}{
+		{"blank", "\n \t\n", nil},
+		{"empty entry", "1.21.3-5, ,1.20.10-1", []string{"1.21.3-5", "", "1.20.10-1"}},
+		{"extra version component", "1.21.3-5,1.20.10.2-1", []string{"1.21.3-5", "1.20.10.2-1"}},
+		{"equivalent versions", "1.21.3,1.21.3-1", []string{"1.21.3", "1.21.3-1"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var fields releaseinput.Set
+			text := process.InputForm(&fields).(*string)
+			*text = tt.text
+			_, err := process.Prepare(t.Context(), text)
+			var invalid *releaseinput.InvalidInputError
+			if !errors.As(err, &invalid) || fields.FieldID(invalid.Target) != "input1" {
+				t.Fatalf("Prepare() = %v, want a validation error for input1", err)
+			}
+			saved, err := snapshot.Encode(releaseAgentInput{Versions: tt.saved}, struct{}{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := process.Validate(saved); err == nil {
+				t.Fatal("Validate() accepted invalid saved versions")
+			}
+		})
+	}
+}
+
+func TestReleaseAgentDemoAcceptsOneVersion(t *testing.T) {
+	process := releaseAgentProcess{}
+	version := "1.21.3-5"
+	saved, err := process.Prepare(t.Context(), &version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, _, err := snapshot.Decode[releaseAgentInput, struct{}](saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(input.Versions, []string{version}) {
+		t.Fatalf("saved versions = %v, want [%s]", input.Versions, version)
+	}
+}
 
 func TestRunParallelProgress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

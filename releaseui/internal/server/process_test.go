@@ -101,10 +101,11 @@ func TestProcessPageForms(t *testing.T) {
 	if strings.Contains(valid, "Show successful steps") {
 		t.Error("prepared page should not offer a successful-step filter")
 	}
-	if strings.Contains(valid, "0 / 3 complete") || strings.Contains(valid, `aria-label="Completed steps"`) {
+	if strings.Contains(valid, "0 / 3 complete") || strings.Contains(valid, `aria-label="Completed steps"`) || strings.Contains(valid, `data-events=`) {
 		t.Error("prepared page should not show execution progress")
 	}
 	for _, text := range []string{
+		`<release-dependency-graph hidden>`, `<div data-graph-steps>`,
 		`value="12"`, `Requires: <a href="#step-1">Build &lt;example&gt;</a>, <a href="#step-2">Test</a>`,
 		`<details class="run-confirmation">`, `<summary class="button button-danger">Run example</summary>`, `<span>Confirm run</span>`,
 	} {
