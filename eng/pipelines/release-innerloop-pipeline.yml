@@ -20,7 +20,7 @@ parameters:
 
   # Allow retrying a build pointing at an existing run.
   - name: poll1MicrosoftGoInnerloopBuildID
-    displayName: '1: internal innerloop build ID to poll for completion.'
+    displayName: '1: microsoft-go-innerloop build ID to poll for completion.'
     type: string
     default: nil
 
@@ -70,10 +70,12 @@ extends:
             parameters:
               releaseVersion: ${{ parameters.releaseVersion }}
               releaseIssue: ${{ parameters.releaseIssue }}
-              variables:
-                # Set a variable for each polling parameter. If a variable starts off with 'nil', it will be
-                # overridden with a logging command as the pipeline moves on.
+              retryParameters:
                 poll1MicrosoftGoInnerloopBuildID: ${{ parameters.poll1MicrosoftGoInnerloopBuildID }}
+              variables:
+                # The status report can run even if waiting fails. Keep the reporting ID separate
+                # from the retry input so only a queued or verified build gets reported.
+                MicrosoftGoInnerloopBuildID: nil
               steps:
                 # Resume the build at the furthest step based on the inputs. A fresh build has all 'nil', a
                 # retry build will have a non-nil value in one of these parameters. Only the value of the last
@@ -101,7 +103,7 @@ extends:
                         -org 'https://dev.azure.com/dnceng/' \
                         -proj 'internal' \
                         -azdopat '$(System.AccessToken)' \
-                        -set-azdo-variable poll1MicrosoftGoInnerloopBuildID
+                        -set-azdo-variable MicrosoftGoInnerloopBuildID
                     displayName: 🚀 Run microsoft/go internal innerloop build
                   # Pin the innerloop build forever. The innerloop pipeline doesn't
                   # know it's being run "for a release", so retention is decided
@@ -109,7 +111,7 @@ extends:
                   # https://github.com/microsoft/go-lab/issues/59
                   - script: |
                       releasego retain-build \
-                        -id '$(poll1MicrosoftGoInnerloopBuildID)' \
+                        -id '$(MicrosoftGoInnerloopBuildID)' \
                         -org 'https://dev.azure.com/dnceng/' \
                         -proj 'internal' \
                         -azdopat '$(System.AccessToken)'
@@ -121,25 +123,31 @@ extends:
                       version: ${{ parameters.releaseVersion }}
                       condition: succeeded()
                       buildPipeline: microsoft-go-innerloop (unofficial)
-                      buildID: $(poll1MicrosoftGoInnerloopBuildID)
+                      buildID: $(MicrosoftGoInnerloopBuildID)
                       buildStatus: '?'
                       start: true
                       reason: queued build
 
-                # Now we have poll1MicrosoftGoInnerloopBuildID
                 - script: |
                     releasego wait-build \
-                      -id '$(poll1MicrosoftGoInnerloopBuildID)' \
+                      -id "$INNERLOOP_BUILD_ID" \
+                      -pipeline-id '$(GoInnerloopPipelineID)' \
+                      -set-azdo-variable MicrosoftGoInnerloopBuildID \
                       -org 'https://dev.azure.com/dnceng/' \
                       -proj 'internal' \
                       -azdopat '$(System.AccessToken)'
                   displayName: ⌚ Wait for innerloop
                   timeoutInMinutes: 120
+                  env:
+                    ${{ if eq(parameters.poll1MicrosoftGoInnerloopBuildID, 'nil') }}:
+                      INNERLOOP_BUILD_ID: $(MicrosoftGoInnerloopBuildID)
+                    ${{ else }}:
+                      INNERLOOP_BUILD_ID: $(poll1MicrosoftGoInnerloopBuildID)
                 - template: ../steps/report.yml
                   parameters:
                     releaseIssue: ${{ parameters.releaseIssue }}
                     version: ${{ parameters.releaseVersion }}
-                    condition: and(ne('$(poll1MicrosoftGoInnerloopBuildID)', 'nil'), succeededOrFailed())
+                    condition: and(succeededOrFailed(), ne(variables.MicrosoftGoInnerloopBuildID, 'nil'))
                     buildPipeline: microsoft-go-innerloop (unofficial)
-                    buildID: $(poll1MicrosoftGoInnerloopBuildID)
+                    buildID: $(MicrosoftGoInnerloopBuildID)
                     reason: innerloop status
