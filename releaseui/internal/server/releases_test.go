@@ -502,6 +502,7 @@ func TestUnsavedFinalOutcomeIsShownOnPageAndEndsProgressStream(t *testing.T) {
 		if !strings.Contains(body, `data-status="uncertain"`) ||
 			!strings.Contains(body, "final save failed") || !strings.Contains(body, "1 / 1 complete") ||
 			strings.Contains(body, `data-events=`) || strings.Contains(body, "Resume release") {
+
 			t.Fatalf("GET %s did not show a terminal unsaved outcome: %s", path, body)
 		}
 	}

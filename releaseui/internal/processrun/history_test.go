@@ -712,6 +712,7 @@ func TestUnsavedOutcomePreventsResumeAfterPreparingAnotherRun(t *testing.T) {
 		}
 		if view.CanResume || view.Status != resultUncertain || view.UnsavedOutcome == nil ||
 			view.UnsavedOutcome.Active || !strings.Contains(view.UnsavedOutcome.CheckpointError, store.updateErr.Error()) {
+
 			t.Fatalf("release view lost the unsaved outcome: %#v", view)
 		}
 		// Restore writes so a missing guard would allow a second execution.
