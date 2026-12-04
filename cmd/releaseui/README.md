@@ -59,11 +59,24 @@ If the record changes while you're editing, reopen the editor to get the current
 
 ## Try a simulated release
 
+To try the demo processes without Azure DevOps or GitHub authentication, run:
+
+```console
+go run ./cmd/releaseui serve -demo-storage
+```
+
+Only demo processes are available in this mode.
+Their records are stored in memory, not Azure Boards, and disappear when the server stops.
+Select **New process** and choose a demo process to review and run it.
+
+To include the demo processes alongside real release actions using Azure Boards tracking, run:
+
 ```console
 go run ./cmd/releaseui serve -demo
 ```
 
-Demo releases do not queue builds or workflows or publish artifacts.
-Confirming a demo still creates a real Azure Boards test work item.
+Processes in the Demo group never take any external actions in their steps.
+However, with `-demo` rather than `-demo-storage`, running a demo does create a real Azure Boards test work item.
+It's fine to do this, but be aware that it will create an item that you should clean up afterward.
 
 For process maintenance, see [Add or change a process](../../releaseui/design.md#add-or-change-a-process).
