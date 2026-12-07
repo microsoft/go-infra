@@ -44,15 +44,17 @@ func Test_createLinkPairs(t *testing.T) {
 				AuthenticodeCatalogURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/13ca7/go1.23-90bcc55-20240626.1.windows-amd64.zip.cat",
 			},
 			{
-				Env:               &dockerversions.ArchEnv{GOOS: "linux", GOARCH: "amd64"},
-				URL:               "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/333aa/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz",
-				SHA256ChecksumURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/87654/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz.sha256",
-				PGPSignatureURL:   "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/12345/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz.sig",
+				Env:                    &dockerversions.ArchEnv{GOOS: "linux", GOARCH: "amd64"},
+				URL:                    "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/333aa/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz",
+				SHA256ChecksumURL:      "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/87654/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz.sha256",
+				PGPSignatureURL:        "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/12345/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz.sig",
+				AuthenticodeCatalogURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/1482c/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz.cat",
 			},
 			{
-				URL:               "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/3b32d/go1.23-90bcc55-20240626.1.src.tar.gz",
-				SHA256ChecksumURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/66dda/go1.23-90bcc55-20240626.1.src.tar.gz.sha256",
-				PGPSignatureURL:   "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/af253/go1.23-90bcc55-20240626.1.src.tar.gz.sig",
+				URL:                    "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/3b32d/go1.23-90bcc55-20240626.1.src.tar.gz",
+				SHA256ChecksumURL:      "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/66dda/go1.23-90bcc55-20240626.1.src.tar.gz.sha256",
+				PGPSignatureURL:        "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/af253/go1.23-90bcc55-20240626.1.src.tar.gz.sig",
+				AuthenticodeCatalogURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/45ca1/go1.23-90bcc55-20240626.1.src.tar.gz.cat",
 			},
 		},
 		GoSrcURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/3b32d/go1.23-90bcc55-20240626.1.src.tar.gz",
@@ -105,12 +107,13 @@ func Test_makeFloatingFilename(t *testing.T) {
 		// Some versions include commit hashes in them.
 		{"missing build number", args{"go1.23-ad77cef-20240705.1.linux-amd64.tar.gz", "1.23.0"}, "go1.23.0.linux-amd64.tar.gz", false},
 		{"dev build", args{"go1.23-ad77cef-20240705.1.windows-amd64.zip", "1.23.0"}, "go1.23.0.windows-amd64.zip", false},
+		{"macOS catalog", args{"go1.23.darwin-arm64.tar.gz.cat", "1.23.0"}, "go1.23.0.darwin-arm64.tar.gz.cat", false},
 
 		// Fail with bad inputs.
 		{"nothing before platform", args{"windows-amd64.zip", "1.23.0"}, "", true},
 		{"unrecognized extension", args{"go1.23.linux-amd64.gz", "1.23.0"}, "", true},
-		{"non-Windows catalog", args{"go1.23.linux-amd64.zip.cat", "1.23.0"}, "", true},
-		{"non-ZIP catalog", args{"go1.23.windows-arm64.tar.gz.cat", "1.23.0"}, "", true},
+		{"non-Windows ZIP catalog", args{"go1.23.linux-amd64.zip.cat", "1.23.0"}, "", true},
+		{"Windows tarball catalog", args{"go1.23.windows-arm64.tar.gz.cat", "1.23.0"}, "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

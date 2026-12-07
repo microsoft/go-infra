@@ -1,5 +1,11 @@
-Only one of these Windows ZIPs has a catalog.
+All archives except the Windows amd64 ZIP have a catalog.
 
+-- go1.27.darwin-arm64.tar.gz --
+-- go1.27.darwin-arm64.tar.gz.cat --
+-- go1.27.linux-amd64.tar.gz --
+-- go1.27.linux-amd64.tar.gz.cat --
+-- go1.27.src.tar.gz --
+-- go1.27.src.tar.gz.cat --
 -- go1.27.windows-amd64.zip --
 -- go1.27.windows-arm64.zip --
 -- go1.27.windows-arm64.zip.cat --

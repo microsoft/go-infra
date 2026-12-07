@@ -53,7 +53,7 @@ type Arch struct {
 	// indicates URL with ".sig" appended.
 	PGPSignatureURL string `json:"pgpSignatureUrl,omitempty"`
 
-	// AuthenticodeCatalogURL is the download URL of the signed catalog for a Windows ZIP.
+	// AuthenticodeCatalogURL is the download URL of the signed catalog for this archive.
 	// It is empty if the build did not publish a catalog.
 	AuthenticodeCatalogURL string `json:"authenticodeCatalogUrl,omitempty"`
 }

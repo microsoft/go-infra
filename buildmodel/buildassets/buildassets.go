@@ -129,7 +129,7 @@ type BuildResultsDirectoryInfo struct {
 	// SourceDir is the path to the source code that was built. This is checked for files that
 	// indicate what version of Go was built.
 	SourceDir string
-	// ArtifactsDir contains the archives and their checksum, PGP signature, and Windows catalog files.
+	// ArtifactsDir contains the archives and their checksum, PGP signature, and Authenticode catalog files.
 	ArtifactsDir string
 	// DestinationURL is the URL where the assets will be uploaded, if this is an internal build
 	// that will be published somewhere. This lets us include the final URL in the build asset data
@@ -258,10 +258,10 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 			}
 
 			if associatedName, ok := strings.CutSuffix(e.Name(), catalogSuffix); ok {
-				// ReadDir sorts by filename, so the ZIP precedes its catalog.
+				// ReadDir sorts by filename, so the archive precedes its catalog.
 				a := archMap[associatedName]
 				if a == nil {
-					return nil, fmt.Errorf("catalog %q has no matching ZIP", e.Name())
+					return nil, fmt.Errorf("catalog %q has no matching archive", e.Name())
 				}
 				a.AuthenticodeCatalogURL, err = getURL(e.Name())
 				if err != nil {
@@ -358,7 +358,7 @@ func CutToolsetFileParts(filename string) (prefix, platform, ext string, ok bool
 			if !ok {
 				continue
 			}
-			if suffix == catalogSuffix && (archiveExt != ".zip" || !strings.HasPrefix(platform, "windows-")) {
+			if suffix == catalogSuffix && (archiveExt == ".zip") != strings.HasPrefix(platform, "windows-") {
 				continue
 			}
 			return prefix, platform, ext, true

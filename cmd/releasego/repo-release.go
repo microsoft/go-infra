@@ -63,7 +63,7 @@ func handleRepoRelease(p subcmd.ParseFunc) error {
 	if err := stringutil.ReadJSONFile(*buildAssetJSON, &assets); err != nil {
 		return err
 	}
-	uploadPaths := assetPaths(*buildDir, assets.GoSrcURL)
+	uploadPaths := assetPaths(*buildDir, &assets)
 	uploadPaths = append(uploadPaths, *buildAssetJSON)
 	log.Println("First, creating draft release. Then, attaching these files before marking release ready:")
 	for _, p := range uploadPaths {
@@ -157,9 +157,14 @@ func undraftEditRelease() github.UpdateReleaseRequest {
 	}
 }
 
-func assetPaths(dir, goSrcURL string) []string {
-	p := make([]string, 0, 3)
-	p = appendPathAndVerificationFilePaths(p, goSrcURL)
+func assetPaths(dir string, assets *buildassets.BuildAssets) []string {
+	p := appendPathAndVerificationFilePaths(nil, assets.GoSrcURL)
+	for _, a := range assets.Arches {
+		if a.Env == nil && a.URL == assets.GoSrcURL && a.AuthenticodeCatalogURL != "" {
+			p = append(p, a.AuthenticodeCatalogURL)
+			break
+		}
+	}
 	for i, url := range p {
 		// Take filename from the URL (always '/') and find in the local dir (platform separator).
 		p[i] = filepath.Join(dir, path.Base(url))

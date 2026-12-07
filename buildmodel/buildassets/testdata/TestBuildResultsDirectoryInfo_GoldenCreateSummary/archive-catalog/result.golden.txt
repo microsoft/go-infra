@@ -5,6 +5,29 @@
   "arches": [
     {
       "env": {
+        "GOARCH": "arm64",
+        "GOOS": "darwin"
+      },
+      "sha256": "",
+      "url": "https://example.org/a/go1.27.darwin-arm64.tar.gz",
+      "authenticodeCatalogUrl": "https://example.org/c/go1.27.darwin-arm64.tar.gz.cat"
+    },
+    {
+      "env": {
+        "GOARCH": "amd64",
+        "GOOS": "linux"
+      },
+      "sha256": "",
+      "url": "https://example.org/a/go1.27.linux-amd64.tar.gz",
+      "authenticodeCatalogUrl": "https://example.org/c/go1.27.linux-amd64.tar.gz.cat"
+    },
+    {
+      "sha256": "",
+      "url": "https://example.org/a/go1.27.src.tar.gz",
+      "authenticodeCatalogUrl": "https://example.org/c/go1.27.src.tar.gz.cat"
+    },
+    {
+      "env": {
         "GOARCH": "amd64",
         "GOOS": "windows"
       },
@@ -23,6 +46,6 @@
       "authenticodeCatalogUrl": "https://example.org/c/go1.27.windows-arm64.zip.cat"
     }
   ],
-  "goSrcURL": "",
+  "goSrcURL": "https://example.org/a/go1.27.src.tar.gz",
   "goSrcSHA256": ""
 }
