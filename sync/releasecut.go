@@ -237,8 +237,12 @@ func (c *releaseCut) submodulePrepared(dir string, b *gitpr.SyncPRRefSet, submod
 			b.Name, submodule, inherited, current, b.UpstreamName, c.goBranchPoint)
 	}
 	if onLine {
-		// A PR branch exists, but the release branch still has the inherited
-		// gitlink. Rebuild the update only if the shared tip would advance it.
+		// The submodule PR branch exists, but the release branch's Go submodule
+		// still points to the commit it inherited from main. Return false to
+		// retry the update only if the latest Go release commit shared by upstream
+		// and the mirror is a descendant of the current submodule commit. This lets
+		// us recover if a previous run pushed the branch but failed to open the PR,
+		// without proposing a move backward or onto divergent history.
 		canAdvance, err := c.onReleaseLine(dir, current, b.Commit)
 		return !canAdvance, err
 	}
