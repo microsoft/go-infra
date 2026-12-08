@@ -1,0 +1,92 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+# This pipeline runs Component Governance on the internal Go mirror.
+
+pipelineymlgen:
+  output:
+    - file: rolling-go-mirror-validation-pipeline-unofficial.yml
+      data:
+        official: false
+    - file: rolling-go-mirror-validation-pipeline.yml
+      data:
+        official: true
+---
+
+parameters:
+  - ${ inlinetemplate "util/info.gen.yml" }:
+      desc: This pipeline runs Component Governance for internal go-mirror branches.
+  - name: enableCodeQL
+    displayName: '[Debug input] Enable CodeQL, ignoring cadence. Use to try modifications in dev branches.'
+    type: boolean
+    default: ${ yml (not .official) }
+  - name: disableTSA
+    displayName: '[Debug input] Disable TSA reporting. Use to try modifications in dev branches.'
+    type: boolean
+    default: ${ yml (not .official) }
+
+trigger: none
+pr: none
+schedules:
+  - ${ inlineif .official }:
+    - cron: '45 11 * * 2'
+      displayName: Periodic Validation
+      branches:
+        include:
+          - main
+
+variables:
+  - template: variables/pipeline.yml
+  - template: variables/codeql.yml
+  - ${ inlineif (not .official) }:
+    # Use a zero cadence so repeated dev builds can run CodeQL.
+    - name: Codeql.Cadence
+      value: 0
+
+resources:
+  repositories:
+    - repository: GoMirror
+      type: git
+      name: internal/microsoft-go-mirror
+      ${ inlineif .official }:
+        trigger:
+          branches:
+            include:
+              - master
+              - release-branch.go*
+
+    - repository: 1ESPipelineTemplates
+      type: git
+      name: 1ESPipelineTemplates/1ESPipelineTemplates
+      ref: refs/tags/release
+
+extends:
+  ${ inlineif .official }:
+    template: v1/1ES.Official.PipelineTemplate.yml@1ESPipelineTemplates
+  ${ inlineelse }:
+    template: v1/1ES.Unofficial.PipelineTemplate.yml@1ESPipelineTemplates
+  parameters:
+    pool:
+      name: NetCore1ESPool-Internal
+      image: 1es-windows-2022
+      os: windows
+    sdl:
+      codeql:
+        enabledOnNonDefaultBranches: ${{ parameters.enableCodeQL }}
+        language: go
+      suppression:
+        suppressionFile: $(Build.SourcesDirectory)/.config/guardian/.gdnsuppress
+      tsa:
+        enabled: ${{ not(parameters.disableTSA) }}
+        # The CG job checks out go-mirror, not go-infra.
+        config:
+          ${ inlinetemplate "../../.config/tsa/tsaoptions.json" }:
+      sourceRepositoriesToScan:
+        include:
+          - repository: GoMirror
+
+    stages:
+      - ${ inlinetemplate "util/cg-stage.gen.yml" }:
+          stage: MirrorCG
+          displayName: go-mirror CG
+          repository: GoMirror
