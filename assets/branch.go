@@ -72,4 +72,8 @@ type LatestLink struct {
 	// SignatureURL is the aka.ms URL for the artifact's PGP signature. It is empty if the
 	// artifact has no PGP signature link.
 	SignatureURL string `json:"signatureURL,omitempty"`
+
+	// AuthenticodeCatalogURL is the aka.ms URL for the artifact's signed Authenticode catalog.
+	// It is empty if the artifact has no catalog link.
+	AuthenticodeCatalogURL string `json:"authenticodeCatalogURL,omitempty"`
 }

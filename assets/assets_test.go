@@ -36,6 +36,7 @@ func TestToolsetBuildJSON(t *testing.T) {
 }
 
 func TestBranchJSON(t *testing.T) {
+	const zipURL = "https://aka.ms/golang/release/latest/go1.24.windows-amd64.zip"
 	value := &Branch{
 		Version:      "1.24",
 		Stable:       true,
@@ -47,9 +48,17 @@ func TestBranchJSON(t *testing.T) {
 				Kind:     Source,
 				URL:      "https://aka.ms/golang/release/latest/go1.24.src.tar.gz",
 			},
+			{
+				Filename:               "go1.24.windows-amd64.zip",
+				Version:                "1.24.1-2",
+				Kind:                   Archive,
+				URL:                    zipURL,
+				SignatureURL:           zipURL + ".sig",
+				AuthenticodeCatalogURL: zipURL + ".cat",
+			},
 		},
 	}
-	want := `{"version":"1.24","stable":true,"latestStable":true,"files":[{"filename":"go1.24.1.src.tar.gz","version":"1.24.1-2","kind":"source","url":"https://aka.ms/golang/release/latest/go1.24.src.tar.gz"}]}`
+	want := `{"version":"1.24","stable":true,"latestStable":true,"files":[{"filename":"go1.24.1.src.tar.gz","version":"1.24.1-2","kind":"source","url":"https://aka.ms/golang/release/latest/go1.24.src.tar.gz"},{"filename":"go1.24.windows-amd64.zip","version":"1.24.1-2","kind":"archive","url":"` + zipURL + `","signatureURL":"` + zipURL + `.sig","authenticodeCatalogURL":"` + zipURL + `.cat"}]}`
 
 	testJSONRoundTrip(t, value, want, &Branch{})
 }
