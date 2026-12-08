@@ -258,7 +258,8 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 			}
 
 			if associatedName, ok := strings.CutSuffix(e.Name(), catalogSuffix); ok {
-				// ReadDir sorts by filename, so the archive precedes its catalog.
+				// os.ReadDir sorts by filename, so the archive precedes its catalog
+				// and we depend on that fact to populate archMap.
 				a := archMap[associatedName]
 				if a == nil {
 					return nil, fmt.Errorf("catalog %q has no matching archive", e.Name())

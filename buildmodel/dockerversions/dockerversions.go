@@ -92,7 +92,6 @@ type Arch struct {
 	PGPSignatureURL string `json:"pgpSignatureUrl,omitempty"`
 
 	// AuthenticodeCatalogURL is the download URL of the archive's Authenticode catalog, if published.
-	// Release catalogs are signed; catalogs from test and dry runs are not.
 	AuthenticodeCatalogURL string `json:"authenticodeCatalogUrl,omitempty"`
 }
 
