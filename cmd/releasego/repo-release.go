@@ -158,13 +158,7 @@ func undraftEditRelease() github.UpdateReleaseRequest {
 }
 
 func assetPaths(dir string, assets *buildassets.BuildAssets) []string {
-	p := appendPathAndVerificationFilePaths(nil, assets.GoSrcURL)
-	for _, a := range assets.Arches {
-		if a.Env == nil && a.URL == assets.GoSrcURL && a.AuthenticodeCatalogURL != "" {
-			p = append(p, a.AuthenticodeCatalogURL)
-			break
-		}
-	}
+	p := appendSourceURLs(nil, assets)
 	for i, url := range p {
 		// Take filename from the URL (always '/') and find in the local dir (platform separator).
 		p[i] = filepath.Join(dir, path.Base(url))

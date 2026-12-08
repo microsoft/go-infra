@@ -47,5 +47,6 @@
     }
   ],
   "goSrcURL": "https://example.org/a/go1.27.src.tar.gz",
-  "goSrcSHA256": ""
+  "goSrcSHA256": "",
+  "goSrcAuthenticodeCatalogURL": "https://example.org/c/go1.27.src.tar.gz.cat"
 }

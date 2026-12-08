@@ -27,10 +27,11 @@ func TestToolsetBuildJSON(t *testing.T) {
 				URL:    "https://example.com/go-src.tar.gz",
 			},
 		},
-		GoSrcURL:    "https://example.com/go-src.tar.gz",
-		GoSrcSHA256: "source-sha256",
+		GoSrcURL:                    "https://example.com/go-src.tar.gz",
+		GoSrcSHA256:                 "source-sha256",
+		GoSrcAuthenticodeCatalogURL: "https://example.com/catalogs/go-src.tar.gz.cat",
 	}
-	want := `{"branch":"release-branch.go1.24","buildId":"12345","version":"1.24.1-2","arches":[{"env":{"GOARCH":"amd64","GOOS":"windows"},"sha256":"binary-sha256","supported":true,"url":"https://example.com/go-windows-amd64.zip","authenticodeCatalogUrl":"https://example.com/catalogs/go-windows-amd64.zip.cat"},{"sha256":"source-sha256","url":"https://example.com/go-src.tar.gz"}],"goSrcURL":"https://example.com/go-src.tar.gz","goSrcSHA256":"source-sha256"}`
+	want := `{"branch":"release-branch.go1.24","buildId":"12345","version":"1.24.1-2","arches":[{"env":{"GOARCH":"amd64","GOOS":"windows"},"sha256":"binary-sha256","supported":true,"url":"https://example.com/go-windows-amd64.zip","authenticodeCatalogUrl":"https://example.com/catalogs/go-windows-amd64.zip.cat"},{"sha256":"source-sha256","url":"https://example.com/go-src.tar.gz"}],"goSrcURL":"https://example.com/go-src.tar.gz","goSrcSHA256":"source-sha256","goSrcAuthenticodeCatalogURL":"https://example.com/catalogs/go-src.tar.gz.cat"}`
 
 	testJSONRoundTrip(t, value, want, &ToolsetBuild{})
 }

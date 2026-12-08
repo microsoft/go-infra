@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/microsoft/go-infra/buildmodel/buildassets"
@@ -57,7 +58,8 @@ func Test_createLinkPairs(t *testing.T) {
 				AuthenticodeCatalogURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/45ca1/go1.23-90bcc55-20240626.1.src.tar.gz.cat",
 			},
 		},
-		GoSrcURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/3b32d/go1.23-90bcc55-20240626.1.src.tar.gz",
+		GoSrcURL:                    "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/3b32d/go1.23-90bcc55-20240626.1.src.tar.gz",
+		GoSrcAuthenticodeCatalogURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/45ca1/go1.23-90bcc55-20240626.1.src.tar.gz.cat",
 	}
 
 	tests := []struct {
@@ -80,6 +82,19 @@ func Test_createLinkPairs(t *testing.T) {
 			}
 			goldentest.Check(t, "aka.golden.txt", gotTableBuffer.String())
 		})
+	}
+}
+
+func TestTopLevelSourceCatalogReleaseURLs(t *testing.T) {
+	const src = "https://example.org/a/go.src.tar.gz"
+	const cat = "https://example.org/c/go.src.tar.gz.cat"
+	const manifest = "https://example.org/assets.json"
+	for _, arches := range [][]*dockerversions.Arch{nil, {{URL: src}}} {
+		assets := &buildassets.BuildAssets{GoSrcURL: src, GoSrcAuthenticodeCatalogURL: cat, Arches: arches}
+		got := appendReleaseURLs(nil, assets, manifest)
+		if want := []string{src, src + ".sha256", src + ".sig", cat, manifest}; !slices.Equal(got, want) {
+			t.Errorf("release URLs with %d source entries = %v, want %v", len(arches), got, want)
+		}
 	}
 }
 

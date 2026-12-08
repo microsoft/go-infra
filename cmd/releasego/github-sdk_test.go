@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"github.com/microsoft/go-infra/buildmodel/buildassets"
-	"github.com/microsoft/go-infra/buildmodel/dockerversions"
 	"github.com/microsoft/go-infra/subcmd"
 )
 
@@ -194,8 +193,8 @@ func TestGitHubReleaseLifecycle(t *testing.T) {
 			assets := buildassets.BuildAssets{GoSrcURL: "https://example.invalid/go.src.tar.gz"}
 			names := []string{"go.src.tar.gz", "go.src.tar.gz.sha256", "go.src.tar.gz.sig"}
 			if tt.catalog {
-				assets.Arches = []*dockerversions.Arch{{URL: assets.GoSrcURL, AuthenticodeCatalogURL: "https://example.invalid/catalogs/go.src.tar.gz.cat"}}
-				names = append(names, "go.src.tar.gz.cat")
+				assets.GoSrcAuthenticodeCatalogURL = "https://example.invalid/catalogs/published.src.tar.gz.cat"
+				names = append(names, "published.src.tar.gz.cat")
 			}
 			for _, name := range names {
 				if err := os.WriteFile(filepath.Join(dir, name), []byte("artifact data"), 0o600); err != nil {

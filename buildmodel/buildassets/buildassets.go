@@ -43,6 +43,8 @@ type BuildAssets struct {
 	GoSrcURL string `json:"goSrcURL"`
 	// GoSrcSHA256 is the SHA256 hash of the pre-patched Go source code tar.gz archive stored at GoSrcURL.
 	GoSrcSHA256 string `json:"goSrcSHA256"`
+	// GoSrcAuthenticodeCatalogURL is the download URL of the source archive's Authenticode catalog, if published.
+	GoSrcAuthenticodeCatalogURL string `json:"goSrcAuthenticodeCatalogURL,omitempty"`
 }
 
 // GetDockerRepoTargetBranch returns the Go Docker images repo branch that needs to be updated based
@@ -129,7 +131,8 @@ type BuildResultsDirectoryInfo struct {
 	// SourceDir is the path to the source code that was built. This is checked for files that
 	// indicate what version of Go was built.
 	SourceDir string
-	// ArtifactsDir contains the archives and their checksum, PGP signature, and Authenticode catalog files.
+	// ArtifactsDir contains the archives (.tar.gz, .zip) and their checksum (.sha256),
+	// PGP signature (.sig), and Authenticode catalog (.cat) files.
 	ArtifactsDir string
 	// DestinationURL is the URL where the assets will be uploaded, if this is an internal build
 	// that will be published somewhere. This lets us include the final URL in the build asset data
@@ -204,7 +207,7 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 		}
 	}
 
-	var goSrcURL string
+	var src *dockerversions.Arch
 	var goSrcSHA256 string
 
 	if b.ArtifactsDir != "" {
@@ -273,12 +276,11 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 
 			// Is it a source archive file?
 			if platform == "src" {
-				goSrcURL, err = getURL(e.Name())
+				src = getOrCreateArch(e.Name())
+				src.URL, err = getURL(e.Name())
 				if err != nil {
 					return nil, fmt.Errorf("source archive %q: %w", e.Name(), err)
 				}
-				a := getOrCreateArch(e.Name())
-				a.URL = goSrcURL
 				continue
 			}
 
@@ -329,14 +331,18 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 		return arches[i].URL < arches[j].URL
 	})
 
-	return &BuildAssets{
+	assets := &BuildAssets{
 		Branch:      b.Branch,
 		BuildID:     b.BuildID,
 		Version:     goVersion + "-" + goRevision,
 		Arches:      arches,
-		GoSrcURL:    goSrcURL,
 		GoSrcSHA256: goSrcSHA256,
-	}, nil
+	}
+	if src != nil {
+		assets.GoSrcURL = src.URL
+		assets.GoSrcAuthenticodeCatalogURL = src.AuthenticodeCatalogURL
+	}
+	return assets, nil
 }
 
 // CutToolsetFileParts cuts the given filename into a prefix containing the version information,
