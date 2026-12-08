@@ -358,9 +358,6 @@ func CutToolsetFileParts(filename string) (prefix, platform, ext string, ok bool
 			if !ok {
 				continue
 			}
-			if suffix == catalogSuffix && (archiveExt == ".zip") != strings.HasPrefix(platform, "windows-") {
-				continue
-			}
 			return prefix, platform, ext, true
 		}
 	}

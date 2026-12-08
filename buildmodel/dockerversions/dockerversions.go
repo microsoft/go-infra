@@ -91,8 +91,8 @@ type Arch struct {
 	// If not specified, the file can be reached by appending ".sig" to the URL.
 	PGPSignatureURL string `json:"pgpSignatureUrl,omitempty"`
 
-	// AuthenticodeCatalogURL is the download URL of the signed catalog for this archive.
-	// It is empty if the build did not publish a catalog.
+	// AuthenticodeCatalogURL is the download URL of the archive's Authenticode catalog, if published.
+	// Release catalogs are signed; catalogs from test and dry runs are not.
 	AuthenticodeCatalogURL string `json:"authenticodeCatalogUrl,omitempty"`
 }
 

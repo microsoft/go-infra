@@ -108,12 +108,13 @@ func Test_makeFloatingFilename(t *testing.T) {
 		{"missing build number", args{"go1.23-ad77cef-20240705.1.linux-amd64.tar.gz", "1.23.0"}, "go1.23.0.linux-amd64.tar.gz", false},
 		{"dev build", args{"go1.23-ad77cef-20240705.1.windows-amd64.zip", "1.23.0"}, "go1.23.0.windows-amd64.zip", false},
 		{"macOS catalog", args{"go1.23.darwin-arm64.tar.gz.cat", "1.23.0"}, "go1.23.0.darwin-arm64.tar.gz.cat", false},
+		{"non-Windows ZIP catalog", args{"go1.23.linux-amd64.zip.cat", "1.23.0"}, "go1.23.0.linux-amd64.zip.cat", false},
+		{"Windows tarball catalog", args{"go1.23.windows-arm64.tar.gz.cat", "1.23.0"}, "go1.23.0.windows-arm64.tar.gz.cat", false},
 
 		// Fail with bad inputs.
 		{"nothing before platform", args{"windows-amd64.zip", "1.23.0"}, "", true},
 		{"unrecognized extension", args{"go1.23.linux-amd64.gz", "1.23.0"}, "", true},
-		{"non-Windows ZIP catalog", args{"go1.23.linux-amd64.zip.cat", "1.23.0"}, "", true},
-		{"Windows tarball catalog", args{"go1.23.windows-arm64.tar.gz.cat", "1.23.0"}, "", true},
+		{"catalog for unrecognized extension", args{"go1.23.linux-amd64.gz.cat", "1.23.0"}, "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
