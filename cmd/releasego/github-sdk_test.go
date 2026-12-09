@@ -179,13 +179,25 @@ func TestGitHubCreatePatchRelease(t *testing.T) {
 }
 
 func TestGitHubReleaseLifecycle(t *testing.T) {
-	for _, failUpload := range []bool{false, true} {
-		t.Run(fmt.Sprint(failUpload), func(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		catalog    bool
+		failUpload bool
+	}{
+		{"legacy", false, false},
+		{"source catalog", true, false},
+		{"upload failure", true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			assets := buildassets.BuildAssets{GoSrcURL: "https://example.invalid/go.src.tar.gz"}
-			paths := assetPaths(dir, assets.GoSrcURL)
-			for _, p := range paths {
-				if err := os.WriteFile(p, []byte("artifact data"), 0o600); err != nil {
+			names := []string{"go.src.tar.gz", "go.src.tar.gz.sha256", "go.src.tar.gz.sig"}
+			if tt.catalog {
+				assets.GoSrcAuthenticodeCatalogURL = "https://example.invalid/catalogs/published.src.tar.gz.cat"
+				names = append(names, "published.src.tar.gz.cat")
+			}
+			for _, name := range names {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("artifact data"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -212,7 +224,7 @@ func TestGitHubReleaseLifecycle(t *testing.T) {
 					if !created.Load() || published.Load() || r.URL.Query().Get("name") == "" {
 						t.Error("asset not uploaded to a draft release")
 					}
-					if failUpload {
+					if tt.failUpload {
 						releaseGitHubJSON(t, w, 500, `{"message":"upload failed"}`)
 						return
 					}
@@ -223,7 +235,7 @@ func TestGitHubReleaseLifecycle(t *testing.T) {
 					if json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body, map[string]any{"draft": false}) {
 						t.Errorf("publish changed more than the draft flag: %v", body)
 					}
-					if int(uploads.Load()) != len(paths)+1 {
+					if int(uploads.Load()) != len(names)+1 {
 						t.Error("release published before all assets were uploaded")
 					}
 					published.Store(true)
@@ -237,7 +249,7 @@ func TestGitHubReleaseLifecycle(t *testing.T) {
 				}
 			})
 			err = runGitHubCommand(t, handleRepoRelease, "-repo=o/r", "-tag=v1.26.1-1", "-build-dir="+dir, "-build-asset-json="+assetFile)
-			if (err != nil) != failUpload || !created.Load() || published.Load() == failUpload || deleted.Load() != failUpload {
+			if (err != nil) != tt.failUpload || !created.Load() || published.Load() == tt.failUpload || deleted.Load() != tt.failUpload {
 				t.Fatalf("release state: created=%v published=%v deleted=%v error=%v", created.Load(), published.Load(), deleted.Load(), err)
 			}
 		})

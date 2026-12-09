@@ -1,0 +1,15 @@
+{
+  "Published": [
+    {"FileName": "go1.27.darwin-arm64.tar.gz", "Url": "https://example.org/a/go1.27.darwin-arm64.tar.gz"},
+    {"FileName": "go1.27.darwin-arm64.tar.gz.cat", "Url": "https://example.org/c/go1.27.darwin-arm64.tar.gz.cat"},
+    {"FileName": "go1.27.linux-amd64.tar.gz", "Url": "https://example.org/a/go1.27.linux-amd64.tar.gz"},
+    {"FileName": "go1.27.linux-amd64.tar.gz.cat", "Url": "https://example.org/c/go1.27.linux-amd64.tar.gz.cat"},
+    {"FileName": "go1.27.src.tar.gz", "Url": "https://example.org/a/go1.27.src.tar.gz"},
+    {"FileName": "go1.27.src.tar.gz.cat", "Url": "https://example.org/c/go1.27.src.tar.gz.cat"},
+    {"FileName": "go1.27.windows-amd64.zip", "Url": "https://example.org/a/go1.27.windows-amd64.zip"},
+    {"FileName": "go1.27.windows-arm64.zip", "Url": "https://example.org/b/go1.27.windows-arm64.zip"},
+    {"FileName": "go1.27.windows-arm64.zip.cat", "Url": "https://example.org/c/go1.27.windows-arm64.zip.cat"},
+    {"FileName": "go1.27.windows-arm64.zip.sha256", "Url": "https://example.org/d/go1.27.windows-arm64.zip.sha256"},
+    {"FileName": "go1.27.windows-arm64.zip.sig", "Url": "https://example.org/e/go1.27.windows-arm64.zip.sig"}
+  ]
+}

@@ -27,6 +27,9 @@ type ToolsetBuild struct {
 
 	// GoSrcSHA256 is the hexadecimal SHA-256 digest of the archive at GoSrcURL.
 	GoSrcSHA256 string `json:"goSrcSHA256"`
+
+	// GoSrcAuthenticodeCatalogURL is the download URL of the source archive's Authenticode catalog, if published.
+	GoSrcAuthenticodeCatalogURL string `json:"goSrcAuthenticodeCatalogURL,omitempty"`
 }
 
 // Arch describes one downloadable build artifact.
@@ -52,6 +55,9 @@ type Arch struct {
 	// PGPSignatureURL is the download URL for the artifact's PGP signature. An empty value
 	// indicates URL with ".sig" appended.
 	PGPSignatureURL string `json:"pgpSignatureUrl,omitempty"`
+
+	// AuthenticodeCatalogURL is the download URL of the archive's Authenticode catalog, if published.
+	AuthenticodeCatalogURL string `json:"authenticodeCatalogUrl,omitempty"`
 }
 
 // ArchEnv identifies the Go target environment for a binary artifact.

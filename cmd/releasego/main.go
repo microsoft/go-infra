@@ -39,16 +39,16 @@ func versionBranch(v *goversion.GoVersion) string {
 	return branchBase + v.MajorMinor()
 }
 
-// appendPathAndVerificationFilePaths appends to p the path and the verification file (hash,
-// signature) paths that should be available along with the file at path, assuming all of these
-// files share a common URL prefix. This can be used to calculate what URLs should be available for
-// a given build artifact URL.
-func appendPathAndVerificationFilePaths(p []string, path string) []string {
-	p = append(p, path, path+".sha256")
-	if strings.HasSuffix(path, ".tar.gz") {
-		p = append(p, path+".sig")
+func appendSourceURLs(urls []string, assets *buildassets.BuildAssets) []string {
+	src := assets.GoSrcURL
+	urls = append(urls, src, src+".sha256")
+	if strings.HasSuffix(src, ".tar.gz") {
+		urls = append(urls, src+".sig")
 	}
-	return p
+	if assets.GoSrcAuthenticodeCatalogURL != "" {
+		urls = append(urls, assets.GoSrcAuthenticodeCatalogURL)
+	}
+	return urls
 }
 
 // appendReleaseURLs appends to urls all URLs associated with the release of a specific set of build
@@ -78,10 +78,14 @@ func appendReleaseURLs(urls []string, assets *buildassets.BuildAssets, assetJSON
 		} else {
 			urls = append(urls, a.PGPSignatureURL)
 		}
+		if a.AuthenticodeCatalogURL != "" {
+			urls = append(urls, a.AuthenticodeCatalogURL)
+		} else if a.URL == assets.GoSrcURL && assets.GoSrcAuthenticodeCatalogURL != "" {
+			urls = append(urls, assets.GoSrcAuthenticodeCatalogURL)
+		}
 	}
 	if !addedSrc {
-		// If there wasn't a source archive in the "arches" section, apply a URL suffix convention.
-		urls = appendPathAndVerificationFilePaths(urls, assets.GoSrcURL)
+		urls = appendSourceURLs(urls, assets)
 	}
 
 	if assetJSONUrl == "" {

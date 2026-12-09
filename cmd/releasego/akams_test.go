@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/microsoft/go-infra/buildmodel/buildassets"
@@ -24,6 +25,10 @@ func Test_createLinkPairs(t *testing.T) {
 				Env: &dockerversions.ArchEnv{GOOS: "linux", GOARCH: "amd64"},
 				URL: "https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz",
 			},
+			{
+				Env: &dockerversions.ArchEnv{GOOS: "windows", GOARCH: "amd64"},
+				URL: "https://example.org/golang/build/1234.10/go.1234.10.windows-amd64.zip",
+			},
 		},
 		GoSrcURL: "https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz",
 	}
@@ -34,23 +39,27 @@ func Test_createLinkPairs(t *testing.T) {
 		Version: "1.22.3-1",
 		Arches: []*dockerversions.Arch{
 			{
-				Env:               &dockerversions.ArchEnv{GOOS: "windows", GOARCH: "amd64"},
-				URL:               "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/62f44/go1.23-90bcc55-20240626.1.windows-amd64.zip",
-				SHA256ChecksumURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/41bc5/go1.23-90bcc55-20240626.1.windows-amd64.zip.sha256",
+				Env:                    &dockerversions.ArchEnv{GOOS: "windows", GOARCH: "amd64"},
+				URL:                    "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/62f44/go1.23-90bcc55-20240626.1.windows-amd64.zip",
+				SHA256ChecksumURL:      "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/41bc5/go1.23-90bcc55-20240626.1.windows-amd64.zip.sha256",
+				AuthenticodeCatalogURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/13ca7/go1.23-90bcc55-20240626.1.windows-amd64.zip.cat",
 			},
 			{
-				Env:               &dockerversions.ArchEnv{GOOS: "linux", GOARCH: "amd64"},
-				URL:               "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/333aa/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz",
-				SHA256ChecksumURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/87654/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz.sha256",
-				PGPSignatureURL:   "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/12345/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz.sig",
+				Env:                    &dockerversions.ArchEnv{GOOS: "linux", GOARCH: "amd64"},
+				URL:                    "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/333aa/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz",
+				SHA256ChecksumURL:      "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/87654/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz.sha256",
+				PGPSignatureURL:        "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/12345/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz.sig",
+				AuthenticodeCatalogURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/1482c/go1.23-90bcc55-20240626.1.linux-amd64.tar.gz.cat",
 			},
 			{
-				URL:               "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/3b32d/go1.23-90bcc55-20240626.1.src.tar.gz",
-				SHA256ChecksumURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/66dda/go1.23-90bcc55-20240626.1.src.tar.gz.sha256",
-				PGPSignatureURL:   "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/af253/go1.23-90bcc55-20240626.1.src.tar.gz.sig",
+				URL:                    "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/3b32d/go1.23-90bcc55-20240626.1.src.tar.gz",
+				SHA256ChecksumURL:      "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/66dda/go1.23-90bcc55-20240626.1.src.tar.gz.sha256",
+				PGPSignatureURL:        "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/af253/go1.23-90bcc55-20240626.1.src.tar.gz.sig",
+				AuthenticodeCatalogURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/45ca1/go1.23-90bcc55-20240626.1.src.tar.gz.cat",
 			},
 		},
-		GoSrcURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/3b32d/go1.23-90bcc55-20240626.1.src.tar.gz",
+		GoSrcURL:                    "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/3b32d/go1.23-90bcc55-20240626.1.src.tar.gz",
+		GoSrcAuthenticodeCatalogURL: "https://download.visualstudio.microsoft.com/download/pr/8330ba2b/45ca1/go1.23-90bcc55-20240626.1.src.tar.gz.cat",
 	}
 
 	tests := []struct {
@@ -73,6 +82,19 @@ func Test_createLinkPairs(t *testing.T) {
 			}
 			goldentest.Check(t, "aka.golden.txt", gotTableBuffer.String())
 		})
+	}
+}
+
+func TestTopLevelSourceCatalogReleaseURLs(t *testing.T) {
+	const src = "https://example.org/a/go.src.tar.gz"
+	const cat = "https://example.org/c/go.src.tar.gz.cat"
+	const manifest = "https://example.org/assets.json"
+	for _, arches := range [][]*dockerversions.Arch{nil, {{URL: src}}} {
+		assets := &buildassets.BuildAssets{GoSrcURL: src, GoSrcAuthenticodeCatalogURL: cat, Arches: arches}
+		got := appendReleaseURLs(nil, assets, manifest)
+		if want := []string{src, src + ".sha256", src + ".sig", cat, manifest}; !slices.Equal(got, want) {
+			t.Errorf("release URLs with %d source entries = %v, want %v", len(arches), got, want)
+		}
 	}
 }
 
@@ -100,10 +122,14 @@ func Test_makeFloatingFilename(t *testing.T) {
 		// Some versions include commit hashes in them.
 		{"missing build number", args{"go1.23-ad77cef-20240705.1.linux-amd64.tar.gz", "1.23.0"}, "go1.23.0.linux-amd64.tar.gz", false},
 		{"dev build", args{"go1.23-ad77cef-20240705.1.windows-amd64.zip", "1.23.0"}, "go1.23.0.windows-amd64.zip", false},
+		{"macOS catalog", args{"go1.23.darwin-arm64.tar.gz.cat", "1.23.0"}, "go1.23.0.darwin-arm64.tar.gz.cat", false},
+		{"non-Windows ZIP catalog", args{"go1.23.linux-amd64.zip.cat", "1.23.0"}, "go1.23.0.linux-amd64.zip.cat", false},
+		{"Windows tarball catalog", args{"go1.23.windows-arm64.tar.gz.cat", "1.23.0"}, "go1.23.0.windows-arm64.tar.gz.cat", false},
 
 		// Fail with bad inputs.
 		{"nothing before platform", args{"windows-amd64.zip", "1.23.0"}, "", true},
 		{"unrecognized extension", args{"go1.23.linux-amd64.gz", "1.23.0"}, "", true},
+		{"catalog for unrecognized extension", args{"go1.23.linux-amd64.gz.cat", "1.23.0"}, "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

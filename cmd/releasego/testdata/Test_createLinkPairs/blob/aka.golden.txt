@@ -1,6 +1,8 @@
 testing/go1.17.linux-amd64.tar.gz            -> https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz
 testing/go1.17.linux-amd64.tar.gz.sha256     -> https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz.sha256
 testing/go1.17.linux-amd64.tar.gz.sig        -> https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz.sig
+testing/go1.17.windows-amd64.zip             -> https://example.org/golang/build/1234.10/go.1234.10.windows-amd64.zip
+testing/go1.17.windows-amd64.zip.sha256      -> https://example.org/golang/build/1234.10/go.1234.10.windows-amd64.zip.sha256
 testing/go1.17.src.tar.gz                    -> https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz
 testing/go1.17.src.tar.gz.sha256             -> https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz.sha256
 testing/go1.17.src.tar.gz.sig                -> https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz.sig
@@ -8,6 +10,8 @@ testing/go1.17.assets.json                   -> https://example.org/golang/build
 testing/go1.17.7.linux-amd64.tar.gz          -> https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz
 testing/go1.17.7.linux-amd64.tar.gz.sha256   -> https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz.sha256
 testing/go1.17.7.linux-amd64.tar.gz.sig      -> https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz.sig
+testing/go1.17.7.windows-amd64.zip           -> https://example.org/golang/build/1234.10/go.1234.10.windows-amd64.zip
+testing/go1.17.7.windows-amd64.zip.sha256    -> https://example.org/golang/build/1234.10/go.1234.10.windows-amd64.zip.sha256
 testing/go1.17.7.src.tar.gz                  -> https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz
 testing/go1.17.7.src.tar.gz.sha256           -> https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz.sha256
 testing/go1.17.7.src.tar.gz.sig              -> https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz.sig
@@ -15,6 +19,8 @@ testing/go1.17.7.assets.json                 -> https://example.org/golang/build
 testing/go1.17.7-1.linux-amd64.tar.gz        -> https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz
 testing/go1.17.7-1.linux-amd64.tar.gz.sha256 -> https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz.sha256
 testing/go1.17.7-1.linux-amd64.tar.gz.sig    -> https://example.org/golang/build/1234.10/go.1234.10.linux-amd64.tar.gz.sig
+testing/go1.17.7-1.windows-amd64.zip         -> https://example.org/golang/build/1234.10/go.1234.10.windows-amd64.zip
+testing/go1.17.7-1.windows-amd64.zip.sha256  -> https://example.org/golang/build/1234.10/go.1234.10.windows-amd64.zip.sha256
 testing/go1.17.7-1.src.tar.gz                -> https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz
 testing/go1.17.7-1.src.tar.gz.sha256         -> https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz.sha256
 testing/go1.17.7-1.src.tar.gz.sig            -> https://example.org/golang/build/1234.10/go.1234.10.src.tar.gz.sig

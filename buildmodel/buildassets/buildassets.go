@@ -43,6 +43,8 @@ type BuildAssets struct {
 	GoSrcURL string `json:"goSrcURL"`
 	// GoSrcSHA256 is the SHA256 hash of the pre-patched Go source code tar.gz archive stored at GoSrcURL.
 	GoSrcSHA256 string `json:"goSrcSHA256"`
+	// GoSrcAuthenticodeCatalogURL is the download URL of the source archive's Authenticode catalog, if published.
+	GoSrcAuthenticodeCatalogURL string `json:"goSrcAuthenticodeCatalogURL,omitempty"`
 }
 
 // GetDockerRepoTargetBranch returns the Go Docker images repo branch that needs to be updated based
@@ -117,9 +119,10 @@ func (b BuildAssets) GoVersion() *goversion.GoVersion {
 // archiving infra is stored in each release branch to make it local to the code it operates on and
 // less likely to unintentionally break, so some of that information is duplicated here.
 var (
-	archiveSuffixes = []string{".tar.gz", ".zip"}
-	checksumSuffix  = ".sha256"
-	signatureSuffix = ".sig"
+	archiveSuffixes    = []string{".tar.gz", ".zip"}
+	checksumSuffix     = ".sha256"
+	pgpSignatureSuffix = ".sig"
+	catalogSuffix      = ".cat"
 )
 
 // BuildResultsDirectoryInfo points to locations in the filesystem that contain a Go build from
@@ -128,8 +131,8 @@ type BuildResultsDirectoryInfo struct {
 	// SourceDir is the path to the source code that was built. This is checked for files that
 	// indicate what version of Go was built.
 	SourceDir string
-	// ArtifactsDir is the path to the directory that contains the artifacts (.tar.gz, .zip,
-	// .sha256) that were built.
+	// ArtifactsDir contains the archives (.tar.gz, .zip) and their checksum (.sha256),
+	// PGP signature (.sig), and Authenticode catalog (.cat) files.
 	ArtifactsDir string
 	// DestinationURL is the URL where the assets will be uploaded, if this is an internal build
 	// that will be published somewhere. This lets us include the final URL in the build asset data
@@ -197,14 +200,14 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 		}
 
 		getURL = func(name string) (string, error) {
-			if file, ok := byFilename[name]; ok {
+			if file, ok := byFilename[name]; ok && file.URL != "" {
 				return file.URL, nil
 			}
 			return "", fmt.Errorf("no URL found for %q", name)
 		}
 	}
 
-	var goSrcURL string
+	var src *dockerversions.Arch
 	var goSrcSHA256 string
 
 	if b.ArtifactsDir != "" {
@@ -246,8 +249,8 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 				continue
 			}
 
-			// Is it a signature file?
-			if associatedName, ok := stringutil.CutSuffix(e.Name(), signatureSuffix); ok {
+			// Is it a PGP signature file?
+			if associatedName, ok := stringutil.CutSuffix(e.Name(), pgpSignatureSuffix); ok {
 				a := getOrCreateArch(associatedName)
 
 				a.PGPSignatureURL, err = getURL(e.Name())
@@ -257,14 +260,27 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 				continue
 			}
 
+			if associatedName, ok := strings.CutSuffix(e.Name(), catalogSuffix); ok {
+				// os.ReadDir sorts by filename, so the archive precedes its catalog
+				// and we depend on that fact to populate archMap.
+				a := archMap[associatedName]
+				if a == nil {
+					return nil, fmt.Errorf("catalog %q has no matching archive", e.Name())
+				}
+				a.AuthenticodeCatalogURL, err = getURL(e.Name())
+				if err != nil {
+					return nil, fmt.Errorf("unable to get URL for catalog %q: %w", e.Name(), err)
+				}
+				continue
+			}
+
 			// Is it a source archive file?
 			if platform == "src" {
-				goSrcURL, err = getURL(e.Name())
+				src = getOrCreateArch(e.Name())
+				src.URL, err = getURL(e.Name())
 				if err != nil {
 					return nil, fmt.Errorf("source archive %q: %w", e.Name(), err)
 				}
-				a := getOrCreateArch(e.Name())
-				a.URL = goSrcURL
 				continue
 			}
 
@@ -315,14 +331,18 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 		return arches[i].URL < arches[j].URL
 	})
 
-	return &BuildAssets{
+	assets := &BuildAssets{
 		Branch:      b.Branch,
 		BuildID:     b.BuildID,
 		Version:     goVersion + "-" + goRevision,
 		Arches:      arches,
-		GoSrcURL:    goSrcURL,
 		GoSrcSHA256: goSrcSHA256,
-	}, nil
+	}
+	if src != nil {
+		assets.GoSrcURL = src.URL
+		assets.GoSrcAuthenticodeCatalogURL = src.AuthenticodeCatalogURL
+	}
+	return assets, nil
 }
 
 // CutToolsetFileParts cuts the given filename into a prefix containing the version information,
@@ -334,11 +354,8 @@ func (b BuildResultsDirectoryInfo) CreateSummary() (*BuildAssets, error) {
 // assets.json file should be used for the canonical version information.
 func CutToolsetFileParts(filename string) (prefix, platform, ext string, ok bool) {
 	for _, archiveExt := range archiveSuffixes {
-		for _, ext := range []string{
-			archiveExt,
-			archiveExt + checksumSuffix,
-			archiveExt + signatureSuffix,
-		} {
+		for _, suffix := range []string{"", checksumSuffix, pgpSignatureSuffix, catalogSuffix} {
+			ext := archiveExt + suffix
 			preExt, ok := stringutil.CutSuffix(filename, ext)
 			if !ok {
 				continue

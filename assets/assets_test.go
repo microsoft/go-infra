@@ -16,25 +16,28 @@ func TestToolsetBuildJSON(t *testing.T) {
 		Version: "1.24.1-2",
 		Arches: []*Arch{
 			{
-				Env:       &ArchEnv{GOARCH: "amd64", GOOS: "linux"},
-				SHA256:    "binary-sha256",
-				Supported: true,
-				URL:       "https://example.com/go-linux-amd64.tar.gz",
+				Env:                    &ArchEnv{GOARCH: "amd64", GOOS: "windows"},
+				SHA256:                 "binary-sha256",
+				Supported:              true,
+				URL:                    "https://example.com/go-windows-amd64.zip",
+				AuthenticodeCatalogURL: "https://example.com/catalogs/go-windows-amd64.zip.cat",
 			},
 			{
 				SHA256: "source-sha256",
 				URL:    "https://example.com/go-src.tar.gz",
 			},
 		},
-		GoSrcURL:    "https://example.com/go-src.tar.gz",
-		GoSrcSHA256: "source-sha256",
+		GoSrcURL:                    "https://example.com/go-src.tar.gz",
+		GoSrcSHA256:                 "source-sha256",
+		GoSrcAuthenticodeCatalogURL: "https://example.com/catalogs/go-src.tar.gz.cat",
 	}
-	want := `{"branch":"release-branch.go1.24","buildId":"12345","version":"1.24.1-2","arches":[{"env":{"GOARCH":"amd64","GOOS":"linux"},"sha256":"binary-sha256","supported":true,"url":"https://example.com/go-linux-amd64.tar.gz"},{"sha256":"source-sha256","url":"https://example.com/go-src.tar.gz"}],"goSrcURL":"https://example.com/go-src.tar.gz","goSrcSHA256":"source-sha256"}`
+	want := `{"branch":"release-branch.go1.24","buildId":"12345","version":"1.24.1-2","arches":[{"env":{"GOARCH":"amd64","GOOS":"windows"},"sha256":"binary-sha256","supported":true,"url":"https://example.com/go-windows-amd64.zip","authenticodeCatalogUrl":"https://example.com/catalogs/go-windows-amd64.zip.cat"},{"sha256":"source-sha256","url":"https://example.com/go-src.tar.gz"}],"goSrcURL":"https://example.com/go-src.tar.gz","goSrcSHA256":"source-sha256","goSrcAuthenticodeCatalogURL":"https://example.com/catalogs/go-src.tar.gz.cat"}`
 
 	testJSONRoundTrip(t, value, want, &ToolsetBuild{})
 }
 
 func TestBranchJSON(t *testing.T) {
+	const zipURL = "https://aka.ms/golang/release/latest/go1.24.windows-amd64.zip"
 	value := &Branch{
 		Version:      "1.24",
 		Stable:       true,
@@ -46,9 +49,17 @@ func TestBranchJSON(t *testing.T) {
 				Kind:     Source,
 				URL:      "https://aka.ms/golang/release/latest/go1.24.src.tar.gz",
 			},
+			{
+				Filename:               "go1.24.windows-amd64.zip",
+				Version:                "1.24.1-2",
+				Kind:                   Archive,
+				URL:                    zipURL,
+				SignatureURL:           zipURL + ".sig",
+				AuthenticodeCatalogURL: zipURL + ".cat",
+			},
 		},
 	}
-	want := `{"version":"1.24","stable":true,"latestStable":true,"files":[{"filename":"go1.24.1.src.tar.gz","version":"1.24.1-2","kind":"source","url":"https://aka.ms/golang/release/latest/go1.24.src.tar.gz"}]}`
+	want := `{"version":"1.24","stable":true,"latestStable":true,"files":[{"filename":"go1.24.1.src.tar.gz","version":"1.24.1-2","kind":"source","url":"https://aka.ms/golang/release/latest/go1.24.src.tar.gz"},{"filename":"go1.24.windows-amd64.zip","version":"1.24.1-2","kind":"archive","url":"` + zipURL + `","signatureURL":"` + zipURL + `.sig","authenticodeCatalogURL":"` + zipURL + `.cat"}]}`
 
 	testJSONRoundTrip(t, value, want, &Branch{})
 }
