@@ -39,8 +39,6 @@ func versionBranch(v *goversion.GoVersion) string {
 	return branchBase + v.MajorMinor()
 }
 
-// appendSourceURLs uses the conventional checksum and signature suffixes for the source archive.
-// The catalog has its own published URL, which older builds don't supply.
 func appendSourceURLs(urls []string, assets *buildassets.BuildAssets) []string {
 	src := assets.GoSrcURL
 	urls = append(urls, src, src+".sha256")
