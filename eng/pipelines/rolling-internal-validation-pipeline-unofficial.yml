@@ -6,15 +6,15 @@
 
 # This pipeline runs rolling validation.
 # For go-infra: CodeQL on active branch.
-# For internal go-mirror and go-images-versions: CG on active branches.
+# For internal go-images-versions: CG on the main branch.
 
 # official: https://dev.azure.com/dnceng/internal/_build?definitionId=1356
 # unofficial: https://dev.azure.com/dnceng/internal/_build?definitionId=1496
 
 parameters:
   - name: _info
-    displayName: ℹ️ This pipeline runs rolling validation, like CodeQL, for go-infra,
-      internal go-mirror, and internal go-images-versions branches.
+    displayName: ℹ️ This pipeline runs CodeQL for go-infra and Component Governance
+      for internal go-images-versions.
     type: string
     values:
       - "\U0001F535  rolling-internal-validation-pipeline-unofficial.yml  \U0001F535
@@ -44,9 +44,6 @@ variables:
     value: 0
 resources:
   repositories:
-    - repository: GoMirror
-      type: git
-      name: internal/microsoft-go-mirror
     - repository: GoImagesVersions
       type: git
       name: internal/microsoft-go-images-versions
@@ -69,23 +66,21 @@ extends:
         suppressionFile: $(Build.SourcesDirectory)/.config/guardian/.gdnsuppress
       tsa:
         enabled: ${{ not(parameters.disableTSA) }}
+        # The CG job checks out go-images-versions, not go-infra.
         config:
-          codebaseName: 'Go'
-          notificationAliases:
-            - 'golangdev@microsoft.com'
-          codebaseAdmins:
-            - 'redmond\golangdev'
-          instanceUrl: 'https://devdiv.visualstudio.com/'
-          projectName: 'DEVDIV'
-          areaPath: 'DevDiv\GoLang'
-          iterationPath: 'DevDiv'
-          allTools: true
+          "codebaseName": "Go"
+          "notificationAliases": ["golangdev@microsoft.com"]
+          "codebaseAdmins": ["redmond\\golangdev"]
+          "instanceUrl": "https://devdiv.visualstudio.com/"
+          "projectName": "DEVDIV"
+          "areaPath": "DevDiv\\GoLang"
+          "iterationPath": "DevDiv"
+          "allTools": true
       sourceRepositoriesToScan:
         include:
-          - repository: GoMirror
           - repository: GoImagesVersions
     stages:
-      # Don't run CodeQL if this is triggered by a push to one of the internal repositories.
+      # Don't run CodeQL if this is triggered by a push to GoImagesVersions.
       - ${{ if in(variables['Build.Reason'], 'Schedule', 'Manual') }}:
           - stage: GoInfraCodeQL
             displayName: go-infra CodeQL
@@ -102,31 +97,6 @@ extends:
                   - script: |
                       go build ./...
                     displayName: go
-      - stage: MirrorCG
-        displayName: go-mirror CG
-        dependsOn: []
-        jobs:
-          - job: MirrorCG
-            workspace:
-              clean: all
-            variables:
-              - name: RepositoryUrl
-                value: $[resources.repositories.GoMirror.url]
-              - name: RepositoryVersion
-                value: $[resources.repositories.GoMirror.version]
-              # We check out the repository ourselves, so we need to manually
-              # specify the repository information.
-              - name: CG_ADO_BUILD_REPOSITORY_URI
-                value: $[resources.repositories.GoMirror.url]
-              - name: CG_ADO_BUILD_SOURCEBRANCH
-                value: $[resources.repositories.GoMirror.ref]
-              - name: CG_ADO_BUILD_SOURCEVERSION
-                value: $[resources.repositories.GoMirror.version]
-            steps:
-              - template: /eng/pipelines/steps/checkout-windows-task.yml@self
-                parameters:
-                  Build.Repository.Uri: $(RepositoryUrl)
-                  Build.SourceVersion: $(RepositoryVersion)
       - stage: ImagesVersionsCG
         displayName: go-images-versions CG
         dependsOn: []

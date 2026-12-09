@@ -3,7 +3,7 @@
 
 # This pipeline runs rolling validation.
 # For go-infra: CodeQL on active branch.
-# For internal go-mirror and go-images-versions: CG on active branches.
+# For internal go-images-versions: CG on the main branch.
 
 # official: https://dev.azure.com/dnceng/internal/_build?definitionId=1356
 # unofficial: https://dev.azure.com/dnceng/internal/_build?definitionId=1496
@@ -20,7 +20,7 @@ pipelineymlgen:
 
 parameters:
   - ${ inlinetemplate "util/info.gen.yml" }:
-      desc: This pipeline runs rolling validation, like CodeQL, for go-infra, internal go-mirror, and internal go-images-versions branches.
+      desc: This pipeline runs CodeQL for go-infra and Component Governance for internal go-images-versions.
   - name: enableCodeQL
     displayName: '[Debug input] Enable CodeQL, ignoring cadence. Use to try modifications in dev branches.'
     type: boolean
@@ -52,16 +52,6 @@ variables:
 
 resources:
   repositories:
-
-    - repository: GoMirror
-      type: git
-      name: internal/microsoft-go-mirror
-      ${ inlineif .official }:
-        trigger:
-          branches:
-            include:
-              - master
-              - release-branch.go*
 
     - repository: GoImagesVersions
       type: git
@@ -95,24 +85,15 @@ extends:
         suppressionFile: $(Build.SourcesDirectory)/.config/guardian/.gdnsuppress
       tsa:
         enabled: ${{ not(parameters.disableTSA) }}
+        # The CG job checks out go-images-versions, not go-infra.
         config:
-          codebaseName: 'Go'
-          notificationAliases:
-            - 'golangdev@microsoft.com'
-          codebaseAdmins:
-            - 'redmond\golangdev'
-          instanceUrl: 'https://devdiv.visualstudio.com/'
-          projectName: 'DEVDIV'
-          areaPath: 'DevDiv\GoLang'
-          iterationPath: 'DevDiv'
-          allTools: true
+          ${ inlinetemplate "../../.config/tsa/tsaoptions.json" }:
       sourceRepositoriesToScan:
         include:
-          - repository: GoMirror
           - repository: GoImagesVersions
 
     stages:
-      # Don't run CodeQL if this is triggered by a push to one of the internal repositories.
+      # Don't run CodeQL if this is triggered by a push to GoImagesVersions.
       - ${{ if in(variables['Build.Reason'], 'Schedule', 'Manual') }}:
         - stage: GoInfraCodeQL
           displayName: go-infra CodeQL
@@ -131,11 +112,6 @@ extends:
                 - script: |
                     go build ./...
                   displayName: go
-
-      - ${ inlinetemplate "util/cg-stage.gen.yml" }:
-          stage: MirrorCG
-          displayName: go-mirror CG
-          repository: GoMirror
 
       - ${ inlinetemplate "util/cg-stage.gen.yml" }:
           stage: ImagesVersionsCG
