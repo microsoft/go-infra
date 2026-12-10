@@ -68,15 +68,13 @@
     Determines timeout duration in seconds for downloading the toolset file.
     Default: 1200 seconds (20 minutes)
 .PARAMETER RequireSignature
-    Require the script to verify the GPG signature of every archive it downloads.
-    If set, the script fails when a download is needed and gpg (GnuPG) is not on PATH.
-    Otherwise, when gpg is not available, the script doesn't attempt to verify the GPG signature.
+    Require a valid signature for every downloaded archive.
+    On Windows, the script always verifies the archive's Authenticode catalog when the release lists one.
+    On Linux and macOS, or on Windows when no catalog is listed, the script verifies the GPG
+    signature if gpg is on PATH. This switch makes gpg required in those cases.
 
-    When gpg is available, the script always verifies signatures regardless of this setting.
-    A verification failure causes the script to fail and stops installation.
-
-    No effect on SHA-256 checksum verification, which is always required and has no dependency.
-    No effect on dry runs and already-installed versions, which never perform signature verification.
+    A failed signature check always stops installation. The script also checks each archive's
+    SHA-256 checksum. Dry runs and already-installed versions do not download archives.
 .PARAMETER KeepArchive
     If set, the downloaded file is kept.
 .PARAMETER ArchivePath
@@ -122,6 +120,8 @@ $ProgressPreference="SilentlyContinue"
 Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1")
 
 $MicrosoftGoInstallScriptVersion = "0.0.1"
+# Unlike $IsWindows, this also works in Windows PowerShell 5.1.
+$IsWindowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 
 function Say($str) {
     try {
@@ -263,14 +263,8 @@ function Get-CLIArchitecture-From-Architecture([string]$Architecture) {
 function Get-CLIOS-From-OS([string]$OS) {
     Say-Invocation $MyInvocation
 
-    if (!(Test-Path -LiteralPath 'variable:IsWindows')) {
-        # If we don't have IsWindows, this is Windows PowerShell (powershell), not PowerShell Core (pwsh).
-        # So, we can't use the variable, but we know we're on Windows.
-        $IsWindows = $true
-    }
-
     if ($OS -eq "<auto>") {
-        if ($IsWindows -or [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+        if ($IsWindowsHost) {
             $OS = "windows"
         }
         elseif ($IsLinux) {
@@ -673,6 +667,33 @@ function DownloadFile($Source, [string]$OutPath) {
     ValidateRemoteLocalFileSizes -LocalFileOutPath $OutPath -SourceUri $Source
 }
 
+function Verify-ArchiveCatalog([string]$CatalogPath, [string]$ArchiveLink, [string]$ArchiveSHA256) {
+    Say-Invocation $MyInvocation
+
+    Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1")
+    # Read the signed catalog without scanning the temp directory or hashing the archive a second time.
+    # Test-FileCatalog's overall Status compares local filenames, but -ArchivePath may rename the download.
+    $Catalog = Test-FileCatalog -CatalogFilePath $CatalogPath -Path ([WildcardPattern]::Escape($CatalogPath)) -Detailed
+    $Signature = $Catalog.Signature
+    if ($Signature.Status -ne "Valid") {
+        throw "Authenticode catalog signature verification failed: $($Signature.Status)."
+    }
+    if ($Signature.SignatureType -ne "Authenticode" -or
+        $Signature.SignerCertificate.Subject -ne "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US") {
+        throw "The Authenticode catalog is not signed by Microsoft Corporation."
+    }
+
+    if ($ArchiveLink -like "http*") {
+        $ArchiveLink = ([uri]$ArchiveLink).LocalPath
+    }
+    $ArchiveName = [System.IO.Path]::GetFileName($ArchiveLink)
+    if ($Catalog.HashAlgorithm -ne "SHA256" -or $Catalog.CatalogItems.Count -ne 1 -or
+        $Catalog.CatalogItems[$ArchiveName] -ne $ArchiveSHA256) {
+        throw "The Authenticode catalog does not match the downloaded archive '$ArchiveName'."
+    }
+    Say-Verbose "Authenticode catalog verification succeeded."
+}
+
 function Get-MicrosoftGoSigningKey {
     # https://aka.ms/managed-lang-compiler-public-key
     return @{
@@ -780,8 +801,8 @@ function ValidateRemoteLocalFileSizes([string]$LocalFileOutPath, $SourceUri) {
 
 function Remove-FileSafely($Path) {
     try {
-        if (Test-Path $Path) {
-            Remove-Item $Path
+        if (Test-Path -LiteralPath $Path) {
+            Remove-Item -LiteralPath $Path
             Say-Verbose "The temporary file `"$Path`" was removed."
         }
         else {
@@ -995,9 +1016,15 @@ if ($ExpectedSHA256 -isnot [string] -or $ExpectedSHA256 -notmatch '\A[0-9a-fA-F]
     throw "The asset manifest does not contain a valid SHA-256 digest for '$DownloadLink'."
 }
 
-$GpgCommand = Get-Command gpg -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$UseCatalog = $IsWindowsHost -and $null -ne $Arch.PSObject.Properties['authenticodeCatalogUrl']
 $SignatureLink = $null
-if ($null -ne $GpgCommand) {
+if ($UseCatalog) {
+    $SignatureLink = $Arch.authenticodeCatalogUrl
+    if ($SignatureLink -isnot [string] -or [string]::IsNullOrWhiteSpace($SignatureLink)) {
+        throw "The asset manifest does not contain a valid Authenticode catalog URL for '$DownloadLink'."
+    }
+}
+elseif (($GpgCommand = Get-Command gpg -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)) {
     $SignatureLink = Get-OrNull $Arch 'pgpSignatureUrl'
     if ($null -eq $SignatureLink -or ($SignatureLink -is [string] -and $SignatureLink.Length -eq 0)) {
         $SignatureLink = "$DownloadLink.sig"
@@ -1007,7 +1034,7 @@ if ($null -ne $GpgCommand) {
     }
 }
 elseif ($RequireSignature) {
-    throw "-RequireSignature requires GnuPG (gpg) on PATH. Install GnuPG before retrying."
+    throw "-RequireSignature requires GnuPG (gpg) on PATH when not verifying an Authenticode catalog. Install GnuPG before retrying."
 }
 
 Measure-Action "Installation directory preparation" { Prepare-Install-Directory }
@@ -1016,7 +1043,7 @@ Say-Verbose "Zip path: $ArchivePath"
 
 Say-Verbose "Downloading link $DownloadLink"
 
-$SignaturePath = $null
+$SignatureFile = $null
 try {
     Measure-Action "Package download" { DownloadFile -Source $DownloadLink -OutPath $ArchivePath }
     Say-Verbose "Download succeeded."
@@ -1027,10 +1054,17 @@ try {
     }
     Say-Verbose "SHA-256 verification succeeded."
 
-    if ($null -ne $GpgCommand) {
-        $SignaturePath = [System.IO.Path]::GetTempFileName()
-        Measure-Action "Signature download" { DownloadFile -Source $SignatureLink -OutPath $SignaturePath }
-        Measure-Action "Signature verification" { Verify-ArchiveSignature -ArchivePath $ArchivePath -SignaturePath $SignaturePath -GpgPath $GpgCommand.Source }
+    if ($null -ne $SignatureLink) {
+        $SignatureFile = New-TemporaryFile
+        if ($UseCatalog) {
+            # Windows needs the .cat extension to verify the signature.
+            $SignatureFile.MoveTo($SignatureFile.FullName + ".cat")
+            $VerifySignature = { Verify-ArchiveCatalog -CatalogPath $SignatureFile.FullName -ArchiveLink $DownloadLink -ArchiveSHA256 $ActualSHA256 }
+        } else {
+            $VerifySignature = { Verify-ArchiveSignature -ArchivePath $ArchivePath -SignaturePath $SignatureFile.FullName -GpgPath $GpgCommand.Source }
+        }
+        Measure-Action "Signature download" { DownloadFile -Source $SignatureLink -OutPath $SignatureFile.FullName }
+        Measure-Action "Signature verification" $VerifySignature
     }
 }
 catch {
@@ -1054,8 +1088,8 @@ catch {
     throw "Downloading or verifying the archive has failed with error:`nUri: $DownloadLink`nSignature URI: $SignatureLink`nStatusCode: $StatusCode`nError: $ErrorMessage"
 }
 finally {
-    if ($null -ne $SignaturePath) {
-        Remove-FileSafely -Path $SignaturePath
+    if ($null -ne $SignatureFile) {
+        Remove-FileSafely -Path $SignatureFile.FullName
     }
 }
 
