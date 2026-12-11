@@ -1,0 +1,30 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+name: Test signgo
+on:
+  push:
+    branches: [main]
+    paths: ['cmd/signgo/**', '.github/workflows/signgo-test.yml']
+  pull_request:
+    paths: ['cmd/signgo/**', '.github/workflows/signgo-test.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - run: go test ./...
+        working-directory: cmd/signgo

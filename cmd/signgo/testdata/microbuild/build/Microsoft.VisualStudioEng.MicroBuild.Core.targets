@@ -1,0 +1,10 @@
+<!-- Copyright (c) Microsoft Corporation.
+     Licensed under the MIT License. -->
+<Project>
+  <Target Name="SignFiles" AfterTargets="PrepSign">
+    <Error Condition="'$(OutDir)' != '$([MSBuild]::EnsureTrailingSlash($(SignFilesDir)))'" Text="Unexpected signing output directory: $(OutDir)" />
+    <WriteLinesToFile Condition="'%(FilesToSign.Extension)' != '.zip'" File="%(FilesToSign.Identity)" Lines="%(FilesToSign.Authenticode)" Overwrite="true" />
+    <WriteLinesToFile Condition="'%(FilesToSign.Extension)' == '.zip' and '%(FilesToSign.MacAppName)' == ''" File="harden.log" Lines="%(FilesToSign.Authenticode)" Overwrite="true" />
+    <WriteLinesToFile Condition="'%(FilesToSign.Authenticode)' == '8020'" File="notary.log" Lines="%(FilesToSign.MacAppName)" Overwrite="true" />
+  </Target>
+</Project>
