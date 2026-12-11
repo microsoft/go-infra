@@ -40,7 +40,7 @@ var modulePatchTagPattern = regexp.MustCompile(`^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0
 func handleCreateGoInfraPatch(p subcmd.ParseFunc) error {
 	repo := githubutil.BindRepoFlag()
 	gitHubAuthFlags := githubutil.BindGitHubAuthFlags("")
-	module := flag.String("module", ".", "Module directory: ., assets, goinstallscript, telemetry, or telemetry/config.")
+	module := flag.String("module", ".", "Module directory: ., assets, cmd/signgo, goinstallscript, telemetry, or telemetry/config.")
 	minor := flag.Bool("minor", false, "Advance the minor version and reset the patch version to zero instead of advancing the patch version.")
 	dryRun := flag.Bool("dry-run", false, "Print the next release tag without creating it.")
 
@@ -49,7 +49,7 @@ func handleCreateGoInfraPatch(p subcmd.ParseFunc) error {
 	}
 
 	switch *module {
-	case ".", "assets", "goinstallscript", "telemetry", "telemetry/config":
+	case ".", "assets", "cmd/signgo", "goinstallscript", "telemetry", "telemetry/config":
 	default:
 		return fmt.Errorf("unsupported module %q", *module)
 	}

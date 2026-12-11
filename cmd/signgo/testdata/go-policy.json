@@ -1,0 +1,11 @@
+{
+  "windowsProfile": "Microsoft400",
+  "pgpProfile": "LinuxSignManagedLanguageCompiler",
+  "macHardenProfile": "MacDeveloperHarden",
+  "macAppName": "MicrosoftGo",
+  "archives": [
+    {"match": "go*.zip", "kind": "windows-zip", "entries": ["*.exe"]},
+    {"match": "go*darwin*.tar.gz", "kind": "macos-tar-gz", "entries": ["go/bin/*", "go/pkg/tool/*/*"]},
+    {"match": "go*.tar.gz", "kind": "archive"}
+  ]
+}

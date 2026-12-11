@@ -7,6 +7,7 @@ See the root [README.md](../README.md) for the project overview, and the subdire
   * [Dependency history audits](automation/dependency-audit.md) - Shared dependency audits, successful-run checkpoints, and instructions for applying findings.
 * [fork/](fork/) - A description of how the Microsoft build of Go fork is set up and why we made certain decisions.
 * [release-process/](release-process/) - A description of how to release a Microsoft build of Go build, and details about the infra behind it.
+* [Signing release archives](../cmd/signgo/README.md) - Install `signgo` and define a MicroBuild signing policy for your release archives.
 * [pipeline-yml-style.md](pipeline-yml-style.md) - Style principles and quirk notes for our YAML pipelines here and in microsoft/go.
 * [pipeline-css-rules.md](pipeline-css-rules.md) - custom CSS rules for Azure Pipelines to make our builds easier to read.
 * [branches.md](branches.md) - 

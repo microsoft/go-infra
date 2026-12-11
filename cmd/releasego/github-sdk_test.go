@@ -159,6 +159,7 @@ func TestGitHubCreatePatchRelease(t *testing.T) {
 		{name: "nested minor", module: "goinstallscript", minor: true, wantTag: "goinstallscript/v1.4.0"},
 		{name: "telemetry", module: "telemetry", wantTag: "telemetry/v0.1.3"},
 		{name: "nested config", module: "telemetry/config", wantTag: "telemetry/config/v0.2.4"},
+		{name: "signgo command", module: "cmd/signgo", wantTag: "cmd/signgo/v0.1.1"},
 		{name: "no stable release", module: "assets", wantErr: "no published stable release"},
 		{name: "invalid module", module: "eng", wantErr: "unsupported module"},
 	} {
@@ -177,6 +178,7 @@ func TestGitHubCreatePatchRelease(t *testing.T) {
 							releaseGitHubJSON(t, w, 200, `[
 							{"tag_name":"goinstallscript/v1.3.9"},
 							{"tag_name":"v0.0.17"},
+							{"tag_name":"cmd/signgo/v0.1.0"},
 							{"tag_name":"telemetry/config/v0.2.3"},
 							{"tag_name":"telemetry/v0.1.2"},
 							{"tag_name":"goinstallscript/v9.0.0","draft":true},
