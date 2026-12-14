@@ -16,7 +16,6 @@ on:
         options:
           - .
           - assets
-          - cmd/signgo
           - goinstallscript
           - telemetry
           - telemetry/config

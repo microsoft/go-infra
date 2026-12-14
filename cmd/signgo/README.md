@@ -14,16 +14,18 @@ notarization applies to the binaries; no ticket is stapled to the tarball.
 
 ## Install and run
 
-The signer is a separate Go 1.24 module. To pin it as a tool, run the following
-from your Go module's root, then check in the module changes:
+`signgo` is part of the `github.com/microsoft/go-infra` module and uses its
+Go toolchain requirement (currently Go 1.26). To pin it as a tool, run this
+from your module's root and check in the module changes:
 
 ```powershell
 go get -tool 'github.com/microsoft/go-infra/cmd/signgo@latest'
 ```
 
-For a release tagged `cmd/signgo/vX.Y.Z`, use `@vX.Y.Z`. Alternatively, install
-a standalone executable with `go install github.com/microsoft/go-infra/cmd/signgo@latest`
-and use `signgo` instead of `go tool signgo`.
+To select a specific go-infra release, replace `@latest` with its tag (for
+example, `@vX.Y.Z`). Alternatively, install a standalone executable with
+`go install github.com/microsoft/go-infra/cmd/signgo@latest` and use `signgo`
+instead of `go tool signgo`.
 
 Create a [signing policy](#signing-policy) for your archives, then try it in
 test mode:
@@ -101,7 +103,7 @@ You do not need a `Sign.csproj`. Test mode needs neither .NET nor `NuGet.config`
 
 ## Testing the signer
 
-Run `go -C cmd/signgo test ./...` from the go-infra root. On Windows, the catalog
+Run `go test ./cmd/signgo` from the go-infra root. On Windows, the catalog
 tests verify the published archives. Tests that require MakeCat skip automatically
 if it is not installed. If a .NET SDK is also installed, a local test feed
 exercises the bundled project without MicroBuild, credentials, or a signing service.
