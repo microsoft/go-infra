@@ -58,14 +58,17 @@ func handleAddRetryInstructions(p subcmd.ParseFunc) error {
 		return err
 	}
 
-	last, err := lastRetryArg(os.Environ(), os.Getenv(retryParametersEnv))
-	if err != nil {
-		return err
-	}
+	last, retryErr := lastRetryArg(os.Environ(), os.Getenv(retryParametersEnv))
 	args.LastNonNilEnv = last
 
 	content, err := generateContent(args)
-	if err != nil {
+	if retryErr != nil {
+		log.Printf("Invalid retry parameters: %v\n", retryErr)
+		content = fmt.Sprintf(
+			"Invalid retry parameters:\n\n%s\n\n"+
+				"Choose **Run new** in the intended pipeline and put retry values in the fields named by their labels. Reset incorrectly populated fields to `nil` before running again.\n",
+			template.HTMLEscapeString(retryErr.Error()))
+	} else if err != nil {
 		log.Printf("Failed to evaluate template to produce instructions: %v\n", err)
 		content = fmt.Sprintf(
 			"Instruction text generation failed!\n\n"+
