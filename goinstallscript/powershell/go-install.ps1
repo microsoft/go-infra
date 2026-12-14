@@ -69,9 +69,12 @@
     Default: 1200 seconds (20 minutes)
 .PARAMETER RequireSignature
     Require a valid signature for every downloaded archive.
-    On Windows, the script always verifies the archive's Authenticode catalog when the release lists one.
-    On Linux and macOS, or on Windows when no catalog is listed, the script verifies the GPG
-    signature if gpg is on PATH. This switch makes gpg required in those cases.
+    If set, the script fails when it needs GnuPG (gpg) but gpg is not on PATH.
+    If not set, the script skips signature verification in that case.
+
+    On Windows, if the release lists an Authenticode catalog for the archive, the script
+    verifies Microsoft's signature in the catalog regardless of this switch. Otherwise,
+    it uses gpg to verify the archive's OpenPGP signature.
 
     A failed signature check always stops installation. The script also checks each archive's
     SHA-256 checksum. Dry runs and already-installed versions do not download archives.
@@ -678,8 +681,10 @@ function Verify-ArchiveCatalog([string]$CatalogPath, [string]$ArchiveLink, [stri
     if ($Signature.Status -ne "Valid") {
         throw "Authenticode catalog signature verification failed: $($Signature.Status)."
     }
-    if ($Signature.SignatureType -ne "Authenticode" -or
-        $Signature.SignerCertificate.Subject -ne "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US") {
+    if (
+        $Signature.SignatureType -ne "Authenticode" -or
+        $Signature.SignerCertificate.Subject -ne "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+    ) {
         throw "The Authenticode catalog is not signed by Microsoft Corporation."
     }
 
@@ -687,8 +692,11 @@ function Verify-ArchiveCatalog([string]$CatalogPath, [string]$ArchiveLink, [stri
         $ArchiveLink = ([uri]$ArchiveLink).LocalPath
     }
     $ArchiveName = [System.IO.Path]::GetFileName($ArchiveLink)
-    if ($Catalog.HashAlgorithm -ne "SHA256" -or $Catalog.CatalogItems.Count -ne 1 -or
-        $Catalog.CatalogItems[$ArchiveName] -ne $ArchiveSHA256) {
+    if (
+        $Catalog.HashAlgorithm -ne "SHA256" -or
+        $Catalog.CatalogItems.Count -ne 1 -or
+        $Catalog.CatalogItems[$ArchiveName] -ne $ArchiveSHA256
+    ) {
         throw "The Authenticode catalog does not match the downloaded archive '$ArchiveName'."
     }
     Say-Verbose "Authenticode catalog verification succeeded."
@@ -1019,6 +1027,7 @@ if ($ExpectedSHA256 -isnot [string] -or $ExpectedSHA256 -notmatch '\A[0-9a-fA-F]
 $UseCatalog = $IsWindowsHost -and $null -ne $Arch.PSObject.Properties['authenticodeCatalogUrl']
 $SignatureLink = $null
 if ($UseCatalog) {
+    # The catalog contains Microsoft's signature over the archive's filename and SHA-256 hash.
     $SignatureLink = $Arch.authenticodeCatalogUrl
     if ($SignatureLink -isnot [string] -or [string]::IsNullOrWhiteSpace($SignatureLink)) {
         throw "The asset manifest does not contain a valid Authenticode catalog URL for '$DownloadLink'."
