@@ -14,10 +14,8 @@ permissions:
 
 jobs:
   test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    # The root PR pipeline already tests signgo on Linux.
+    runs-on: windows-latest
     env:
       GOTOOLCHAIN: local
     steps:
