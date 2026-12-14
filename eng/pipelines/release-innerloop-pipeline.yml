@@ -77,9 +77,6 @@ extends:
                 # from the retry input so only a queued or verified build gets reported.
                 MicrosoftGoInnerloopBuildID: nil
               steps:
-                # Resume the build at the furthest step based on the inputs. A fresh build has all 'nil', a
-                # retry build will have a non-nil value in one of these parameters. Only the value of the last
-                # step's parameter matters.
                 - ${{ if eq(parameters.poll1MicrosoftGoInnerloopBuildID, 'nil') }}:
                   # When queueing a build, AzDO requires the given Commit is reachable from Branch, and the
                   # default Branch is "microsoft/main". So, we need to figure out the release branch name
@@ -103,15 +100,17 @@ extends:
                         -org 'https://dev.azure.com/dnceng/' \
                         -proj 'internal' \
                         -azdopat '$(System.AccessToken)' \
-                        -set-azdo-variable MicrosoftGoInnerloopBuildID
+                        -set-azdo-variable poll1MicrosoftGoInnerloopBuildID
                     displayName: 🚀 Run microsoft/go internal innerloop build
                   # Pin the innerloop build forever. The innerloop pipeline doesn't
                   # know it's being run "for a release", so retention is decided
                   # here in the release pipeline that does.
                   # https://github.com/microsoft/go-lab/issues/59
                   - script: |
+                      # Record the queued ID before retention so it can still be reported if retention fails.
+                      printf '##vso[task.setvariable variable=MicrosoftGoInnerloopBuildID]%s\n' "$POLL1MICROSOFTGOINNERLOOPBUILDID"
                       releasego retain-build \
-                        -id '$(MicrosoftGoInnerloopBuildID)' \
+                        -id "$POLL1MICROSOFTGOINNERLOOPBUILDID" \
                         -org 'https://dev.azure.com/dnceng/' \
                         -proj 'internal' \
                         -azdopat '$(System.AccessToken)'
@@ -130,7 +129,7 @@ extends:
 
                 - script: |
                     releasego wait-build \
-                      -id "$INNERLOOP_BUILD_ID" \
+                      -id "$POLL1MICROSOFTGOINNERLOOPBUILDID" \
                       -pipeline-id '$(GoInnerloopPipelineID)' \
                       -set-azdo-variable MicrosoftGoInnerloopBuildID \
                       -org 'https://dev.azure.com/dnceng/' \
@@ -138,11 +137,6 @@ extends:
                       -azdopat '$(System.AccessToken)'
                   displayName: ⌚ Wait for innerloop
                   timeoutInMinutes: 120
-                  env:
-                    ${{ if eq(parameters.poll1MicrosoftGoInnerloopBuildID, 'nil') }}:
-                      INNERLOOP_BUILD_ID: $(MicrosoftGoInnerloopBuildID)
-                    ${{ else }}:
-                      INNERLOOP_BUILD_ID: $(poll1MicrosoftGoInnerloopBuildID)
                 - template: ../steps/report.yml
                   parameters:
                     releaseIssue: ${{ parameters.releaseIssue }}

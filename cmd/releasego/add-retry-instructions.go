@@ -27,12 +27,15 @@ func init() {
 		Summary: "Create a Markdown doc with retry instructions and add it to the AzDO build.",
 		Description: `
 
-This command creates a temp markdown file and uses the 'task.uploadsummary' logging command to
-upload and attach it to the currently running build. Scans the environment for polling variables
-passed to the agent by AzDO that should be used to retry the currently running release build.
-If no polling variables have been set, the instructions use the retry parameters supplied when the
-run was queued, after checking any labels. This can happen if build retention or the start report
-fails before validation.
+This command creates a temporary Markdown file and attaches it to the current Azure DevOps run
+with the 'task.uploadsummary' logging command. It scans the agent environment for polling
+variables and uses the highest-numbered one with a value other than 'nil' as the retry point.
+
+If no polling variables are present, the command reads RELEASE_RETRY_PARAMETERS instead. The
+release job passes the original retry fields and values there as JSON, so the retry point is
+available even if an earlier step fails before the job sets the polling variables. For a copied
+value such as 'poll3MicrosoftGoBuildID=123', the command checks that the name before '=' matches
+the field it was pasted into and uses the value after '='.
 
 The temp markdown file is not cleaned up, to allow AzDO time to process the logging command.
 `,
@@ -100,6 +103,9 @@ func handleAddRetryInstructions(p subcmd.ParseFunc) error {
 	return nil
 }
 
+// lastRetryArg selects the highest-numbered polling variable whose value is not "nil".
+// If the environment has no polling variables, it validates the original retry fields
+// from RELEASE_RETRY_PARAMETERS and selects the retry point from those instead.
 func lastRetryArg(env []string, initialParameters string) (*envArg, error) {
 	last, hasPollingVars, err := lastPollArg(env)
 	if err != nil {
@@ -109,7 +115,6 @@ func lastRetryArg(env []string, initialParameters string) (*envArg, error) {
 		return last, nil
 	}
 
-	// Build retention or start reporting can fail before validation sets the polling variables.
 	parameters, err := parseRetryParameters(initialParameters)
 	if err != nil {
 		return nil, err
