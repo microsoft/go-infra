@@ -69,17 +69,16 @@ extends:
         suppressionFile: $(Build.SourcesDirectory)/.config/guardian/.gdnsuppress
       tsa:
         enabled: ${{ not(parameters.disableTSA) }}
+        # Inline the settings because the CG jobs check out the scanned repositories.
         config:
-          codebaseName: 'Go'
-          notificationAliases:
-            - 'golangdev@microsoft.com'
-          codebaseAdmins:
-            - 'redmond\golangdev'
-          instanceUrl: 'https://devdiv.visualstudio.com/'
-          projectName: 'DEVDIV'
-          areaPath: 'DevDiv\GoLang'
-          iterationPath: 'DevDiv'
-          allTools: true
+          "codebaseName": "Go"
+          "notificationAliases": ["golangdev@microsoft.com"]
+          "codebaseAdmins": ["redmond\\golangdev"]
+          "instanceUrl": "https://devdiv.visualstudio.com/"
+          "projectName": "DEVDIV"
+          "areaPath": "DevDiv\\GoLang"
+          "iterationPath": "DevDiv"
+          "allTools": true
       sourceRepositoriesToScan:
         include:
           - repository: GoMirror
