@@ -200,7 +200,8 @@ func readImports(r *bufio.Reader, name, id string, roots []string) ([]string, er
 	for _, spec := range file.Imports {
 		p, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
+			parseErr = errors.Join(parseErr, fmt.Errorf("%s: %w", name, err))
+			continue
 		}
 		for _, root := range roots {
 			if p == root || strings.HasPrefix(p, root+"/") {
