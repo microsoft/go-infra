@@ -28,7 +28,8 @@ It does not wait for an RC tag.
 Sync opens these PRs if needed and leaves them for manual approval:
 
 * On the release branch, update the `go` submodule to the latest commit shared by upstream and the mirror. Fix any patch conflicts in this PR.
-* On `microsoft/main`, start the notes for Go 1.(N+1) and remove the old 1.N notes file.
+* On `microsoft/main`, wait until upstream Go bumps [`internal/goversion.Version`](https://go.googlesource.com/go/+/HEAD/src/internal/goversion/goversion.go) on `master` to N+1 before starting the Go 1.(N+1) notes and removing the old 1.N notes file.
+  The release branch is created during the freeze, while `master` still targets Go 1.N.
   * To avoid deleting possibly intentional changes, if the 1.N notes file in `microsoft/main` differs from the file in `microsoft/release-branch.go1.N`, it is not removed.
 
 If you need an earlier base, create the release branch at that commit in `microsoft/go` before the next sync.

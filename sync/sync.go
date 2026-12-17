@@ -280,6 +280,10 @@ func fetchRemoteBranch(dir, remote, branch string, auth gitcmd.URLAuther) (strin
 	return gitcmd.FetchRefCommit(dir, auth.InsertAuth(remote), "refs/heads/"+branch)
 }
 
+func mergeBase(dir, a, b string) (string, error) {
+	return executil.SpaceTrimmedCombinedOutput(executil.Dir(dir, "git", "merge-base", a, b))
+}
+
 // remoteBranchTip returns the advertised SHA, or "" for a missing branch, without fetching it.
 func remoteBranchTip(dir, remote, branch string, auth gitcmd.URLAuther) (string, error) {
 	ref := "refs/heads/" + branch
@@ -702,7 +706,7 @@ func makeBranchPRs(f *Flags, dir string, entry *ConfigEntry, plan branchPlan) ([
 					fmt.Printf("--- Upstream and upstream mirror commits do not match: %v != %v\n", newCommit, upstreamMirrorCommit)
 				}
 
-				commonCommit, err := getTrimmedCmdOutput("merge-base", newCommit, upstreamMirrorCommit)
+				commonCommit, err := mergeBase(dir, newCommit, upstreamMirrorCommit)
 				if err != nil {
 					return nil, err
 				}

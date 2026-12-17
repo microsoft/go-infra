@@ -39,10 +39,10 @@ func TestPrepareNextRelease(t *testing.T) {
 	}
 	must(setupMockRepo(upstream, "master"))
 	beforeCut := git(upstream, "rev-parse", "HEAD")
-	must(addMockFile(upstream, "development.txt", "Development before branching"))
+	version := msmajorversions.Next.Version
+	must(addMockGoVersion(upstream, version))
 	must(setupMockRepo(target, main))
 	must(addMockSubmodule(target, upstream))
-	version := msmajorversions.Next.Version
 	source := "release-branch.go" + version
 	release := "microsoft/" + source
 	oldNotes := "docs/go" + version + ".md"
@@ -85,12 +85,34 @@ func TestPrepareNextRelease(t *testing.T) {
 	waiting() // The upstream branch exists, but the mirror hasn't picked it up yet.
 	git(mirror, "branch", source, "master")
 	subPR, notesPR := "dev/prepare-release/"+release, "dev/prepare-notes-go"+version+"/"+main
-	atCut := filepath.Join(dir, "at-cut")
-	must(prepareNextRelease(flags, atCut, config))
-	if got := git(atCut, "rev-parse", notesPR+"^"); got != mainTip {
-		t.Fatalf("notes PR base = %s, want %s as soon as the branch exists, without tags or release-only commits", got, mainTip)
+
+	// The branch cut happens during the freeze, before upstream switches development versions.
+	dry = false
+	must(prepareNextRelease(flags, filepath.Join(dir, "at-cut"), config))
+	if got := git(target, "rev-parse", release); got != mainTip {
+		t.Fatalf("release branch = %s, want %s as soon as the branch exists, without tags or release-only commits", got, mainTip)
+	}
+	if len(prs) != 0 || git(target, "branch", "--list", notesPR) != "" {
+		t.Fatalf("prepared notes during the freeze: %v", prs)
 	}
 
+	// The checked-out branch is advertised as upstream HEAD. Only it gets the version bump.
+	git(upstream, "checkout", "-b", "development", "master")
+	must(addMockGoVersion(upstream, msmajorversions.AfterNextVersion))
+	offBranch := git(upstream, "rev-parse", "HEAD")
+	must(prepareNextRelease(flags, filepath.Join(dir, "reopened"), config))
+	if len(prs) != 1 || prs[notesPR] != main {
+		t.Fatalf("expected only the notes PR when upstream reopens, got %v", prs)
+	}
+	newNotes := "docs/go" + msmajorversions.AfterNextVersion + ".md"
+	if got := git(target, "ls-tree", "--name-only", notesPR, "--", oldNotes, newNotes); got != newNotes {
+		t.Fatalf("notes on main after upstream reopens: %s", got)
+	}
+	git(target, "branch", "-D", release, notesPR)
+	clear(prs)
+	dry = true
+
+	// Preview a cut during the freeze when the release branch already has its own commits.
 	git(upstream, "checkout", source)
 	must(addMockFile(upstream, "first.txt", "First release-only change"))
 	manualGoCommit := git(upstream, "rev-parse", "HEAD")
@@ -101,17 +123,13 @@ func TestPrepareNextRelease(t *testing.T) {
 	retryGo := git(upstream, "rev-parse", "HEAD")
 	must(addMockFile(upstream, "later.txt", "Later release work"))
 	later := git(upstream, "rev-parse", "HEAD")
-	// This repo advertises its checked-out branch as HEAD. Make the default and release tips diverge.
-	git(upstream, "checkout", "-b", "development", "master")
-	must(addMockFile(upstream, "development.txt", "Development after the cut"))
-	offBranch := git(upstream, "rev-parse", "HEAD")
+	git(upstream, "checkout", "master")
 	// Release preparation must not mirror unrelated branches or stamp a release version.
 	previewConfig := config
 	previewConfig.AutoMirrorBranches = []string{"ordinary-sync-only"}
 	previewConfig.SourceBranchLatestCommit = map[string]string{source: later}
 	previewConfig.GoVersionFileContent, previewConfig.GoMicrosoftRevisionFileContent = "go"+version+"rc1", "1"
 	must(prepareNextRelease(flags, preview, previewConfig))
-	newNotes := "docs/go" + msmajorversions.AfterNextVersion + ".md"
 	if got := git(preview, "rev-parse", subPR+"^"); got != mainTip {
 		t.Fatalf("default fork = %s, want main %s", got, mainTip)
 	}
@@ -121,14 +139,12 @@ func TestPrepareNextRelease(t *testing.T) {
 	if got := git(preview, "diff", "--name-only", subPR+"^", subPR); got != "go" {
 		t.Fatalf("submodule PR changed %q, want only go", got)
 	}
-	if got := git(preview, "ls-tree", "--name-only", notesPR, "--", oldNotes, newNotes); got != newNotes {
-		t.Fatalf("notes on main after default cut: %s", got)
-	}
 	if heads() != initialHeads || len(prs) != 0 {
 		t.Fatal("dry run wrote remote state")
 	}
 
 	// A maintainer chose a release commit older than the mirror tip. Only the notes need a PR.
+	git(upstream, "checkout", "development")
 	dry = false
 	git(target, "checkout", "-b", release, base)
 	git(target, "update-index", "--cacheinfo", "160000,"+manualGoCommit+",go")
@@ -264,7 +280,7 @@ func TestPrepareNextReleasePRHead(t *testing.T) {
 	must(setupMockRepo(upstream, "master"))
 	must(setupMockRepo(target, main))
 	must(addMockSubmodule(target, upstream))
-	must(addMockFile(upstream, "change.txt", "Go advances"))
+	must(addMockGoVersion(upstream, msmajorversions.Next.Version))
 	must(runGit(upstream, "branch", source))
 	must(runGit(target, "branch", release))
 	must(runGit(dir, "clone", target, fork))
@@ -296,6 +312,14 @@ func TestPrepareNextReleasePRHead(t *testing.T) {
 	}
 	must(runSync(fork, false)) // Ordinary sync still supports a fork.
 	must(runSync(target, true))
+}
+
+func addMockGoVersion(dir, version string) error {
+	const name = "src/internal/goversion/goversion.go"
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+		return err
+	}
+	return addMockFile(dir, name, "package goversion\n\nconst Version = "+strings.TrimPrefix(version, "1.")+"\n")
 }
 
 type cutTransport func(*http.Request) (*http.Response, error)
