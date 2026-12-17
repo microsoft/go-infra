@@ -326,14 +326,17 @@ func TestInstallArchiveIntegrity(t *testing.T) {
 
 	for _, interpreter := range currentOSInterpreters(t) {
 		t.Run(interpreter, func(t *testing.T) {
-			for _, tt := range []struct {
+			type testCase struct {
 				name                     string
+				targetOS                 string
 				digest                   any
 				keepArchive              bool
 				hashFailure              bool
 				gpgMissing               bool
 				gpgImportFailure         bool
 				requireSignature         bool
+				catalogMode              string
+				catalogURL               any
 				signatureURL             any
 				explicitSignatureURL     bool
 				signatureDownloadFailure bool
@@ -343,7 +346,8 @@ func TestInstallArchiveIntegrity(t *testing.T) {
 				wantDownload             bool
 				wantSignature            bool
 				wantError                string
-			}{
+			}
+			cases := []testCase{
 				{name: "lowercase", digest: digest, wantDownload: true, wantSignature: true},
 				{name: "uppercase", digest: strings.ToUpper(digest), wantDownload: true, wantSignature: true},
 				{name: "mixed-case-kept", digest: strings.ToUpper(digest[:32]) + digest[32:], keepArchive: true, wantDownload: true, wantSignature: true},
@@ -392,7 +396,24 @@ func TestInstallArchiveIntegrity(t *testing.T) {
 				{name: "already-installed", installed: true},
 				{name: "dry-run-gpg-required-missing", dryRun: true, gpgMissing: true, requireSignature: true},
 				{name: "installed-gpg-required-missing", installed: true, gpgMissing: true, requireSignature: true},
-			} {
+			}
+			if runtime.GOOS == "windows" {
+				cases = append(cases,
+					testCase{name: "catalog", digest: digest, catalogMode: "signed", requireSignature: true, keepArchive: true, wantDownload: true, wantSignature: true},
+					testCase{name: "catalog-manifest-hash-mismatch", digest: wrongDigest, catalogMode: "signed", wantDownload: true, wantError: "SHA-256 mismatch"},
+					testCase{name: "catalog-unsigned", digest: digest, catalogMode: "unsigned", wantDownload: true, wantSignature: true, wantError: "Authenticode catalog signature verification failed"},
+					testCase{name: "catalog-other-publisher", digest: digest, catalogMode: "other-publisher", wantDownload: true, wantSignature: true, wantError: "not signed by Microsoft Corporation"},
+					testCase{name: "catalog-other-name", digest: digest, catalogMode: "other-name", wantDownload: true, wantSignature: true, wantError: "catalog does not match"},
+					testCase{name: "catalog-other-bytes", digest: digest, catalogMode: "other-bytes", keepArchive: true, wantDownload: true, wantSignature: true, wantError: "catalog does not match"},
+					testCase{name: "catalog-missing-cross-target", targetOS: "darwin", digest: digest, catalogURL: "missing.cat", wantDownload: true, wantSignature: true, wantError: "missing.cat"},
+					testCase{name: "catalog-null", digest: digest, catalogURL: json.RawMessage("null"), wantError: "valid Authenticode catalog URL"},
+					testCase{name: "catalog-empty", digest: digest, catalogURL: "", wantError: "valid Authenticode catalog URL"},
+					testCase{name: "catalog-array", digest: digest, catalogURL: []string{"catalog"}, wantError: "valid Authenticode catalog URL"},
+				)
+			} else {
+				cases = append(cases, testCase{name: "catalog-ignored", digest: digest, catalogURL: "missing.cat", requireSignature: true, wantDownload: true, wantSignature: true})
+			}
+			for _, tt := range cases {
 				t.Run(tt.name, func(t *testing.T) {
 					t.Parallel()
 
@@ -418,6 +439,13 @@ func TestInstallArchiveIntegrity(t *testing.T) {
 					if tt.gpgImportFailure {
 						injected += "\n$script:TestGpgImportExitCode = 2\n"
 					}
+					useCatalog := runtime.GOOS == "windows" && (tt.catalogURL != nil || tt.catalogMode != "")
+					if useCatalog {
+						injected += "\nfunction Get-Command { throw 'Unexpected GnuPG lookup on the catalog path' }\n"
+					}
+					if tt.catalogMode != "" {
+						injected += "\n$TestCatalogMode = '" + tt.catalogMode + "'\n" + prepareTestCatalog
+					}
 					if tt.hashFailure {
 						injected += `
 						function Get-FileHash([string]$LiteralPath, [string]$Algorithm) {
@@ -431,12 +459,21 @@ func TestInstallArchiveIntegrity(t *testing.T) {
 					if err := os.WriteFile(source, archive.Bytes(), 0o600); err != nil {
 						t.Fatal(err)
 					}
+					targetOS := tt.targetOS
+					if targetOS == "" {
+						targetOS = "windows"
+					}
 					asset := map[string]any{
-						"env": map[string]string{"GOOS": "windows", "GOARCH": "amd64"},
+						"env": map[string]string{"GOOS": targetOS, "GOARCH": "amd64"},
 						"url": source,
 					}
 					if tt.digest != nil {
 						asset["sha256"] = tt.digest
+					}
+					if tt.catalogMode != "" {
+						asset["authenticodeCatalogUrl"] = filepath.Join(dir, "detached catalog.cat")
+					} else if tt.catalogURL != nil {
+						asset["authenticodeCatalogUrl"] = tt.catalogURL
 					}
 					signatureSource := source + ".sig"
 					if tt.explicitSignatureURL {
@@ -482,10 +519,10 @@ func TestInstallArchiveIntegrity(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					archivePath := filepath.Join(dir, "download archive.zip")
+					archivePath := filepath.Join(dir, "download [archive].zip")
 					args := []string{
 						"-Version", "go1.21.2-1",
-						"-OS", "windows", "-Architecture", "amd64",
+						"-OS", targetOS, "-Architecture", "amd64",
 						"-InstallDir", installDir,
 						"-ArchivePath", archivePath,
 						"-NoPath",
@@ -534,7 +571,7 @@ func TestInstallArchiveIntegrity(t *testing.T) {
 						t.Errorf("unexpected signature download: %v", signatureErr)
 					}
 					wantGpgCalls := 0
-					if tt.wantSignature && !tt.signatureDownloadFailure {
+					if tt.wantSignature && !tt.signatureDownloadFailure && !useCatalog {
 						wantGpgCalls = 2
 						if tt.gpgImportFailure {
 							wantGpgCalls = 1
@@ -571,6 +608,35 @@ func TestInstallArchiveIntegrity(t *testing.T) {
 		})
 	}
 }
+
+// Generate a real catalog. Except in the unsigned case, substitute only the signature
+// result: the tests don't have a trusted Microsoft signing key or modify the trust store.
+const prepareTestCatalog = `
+Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1")
+$inputPath = Join-Path $PSScriptRoot "source.zip"
+if ($TestCatalogMode -eq "other-name") {
+	$inputPath = (Copy-Item -LiteralPath $inputPath -Destination (Join-Path $PSScriptRoot "other.zip") -PassThru).FullName
+} elseif ($TestCatalogMode -eq "other-bytes") {
+	$dir = New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot "other")
+	$inputPath = Join-Path $dir.FullName "source.zip"
+	[System.IO.File]::WriteAllText($inputPath, "different archive with the same name")
+}
+$cat = Join-Path $PSScriptRoot "detached catalog.cat"
+New-FileCatalog -Path $inputPath -CatalogFilePath $cat -CatalogVersion 2 | Out-Null
+if ($TestCatalogMode -ne "unsigned") {
+	function Test-FileCatalog($CatalogFilePath, $Path, [switch]$Detailed) {
+		if ([System.IO.Path]::GetExtension($CatalogFilePath) -ne ".cat") { throw "Expected a .cat file" }
+		$info = Microsoft.PowerShell.Security\Test-FileCatalog @PSBoundParameters
+		$subject = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+		if ($TestCatalogMode -eq "other-publisher") { $subject = "CN=Another Publisher" }
+		return [pscustomobject]@{
+			HashAlgorithm = $info.HashAlgorithm
+			CatalogItems = $info.CatalogItems
+			Signature = [pscustomobject]@{ Status = "Valid"; SignatureType = "Authenticode"; SignerCertificate = @{ Subject = $subject } }
+		}
+	}
+}
+`
 
 func TestInstall(t *testing.T) {
 	if !*download {

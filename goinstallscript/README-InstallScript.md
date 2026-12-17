@@ -35,12 +35,16 @@ For any platform: run the script using the `pwsh` command:
 pwsh ./go-install.ps1
 ```
 
-Pass `-RequireSignature` to require signature verification whenever the script needs to download an archive.
-This option requires `gpg` to be available on `PATH`.
-Without this option, GnuPG is optional: if it is missing, the script doesn't check the archive's detached signature.
-When GnuPG is available, missing or invalid signatures always stop installation, even without `-RequireSignature`.
-Dry runs and already-installed versions do not download or verify archives.
-Artifacts are downloaded from a TLS-protected endpoint controlled by Microsoft, but we encourage this extra signature check for defense in depth.
+On Windows, the script verifies the archive against a Microsoft-signed Authenticode catalog.
+
+On Linux, macOS, and other platforms, the script uses `gpg` on `PATH` to verify the Microsoft build of Go team's OpenPGP signature.
+If `gpg` is unavailable, the script skips signature verification by default.
+Pass `-RequireSignature` to make installation fail when `gpg` is not available.
+
+> [!WARNING]
+> Prior to Microsoft build of Go 1.28, releases didn't include signed Authenticode catalogs.
+> In this case, the script follows the OpenPGP signature validation rules.
+> Pass `-RequireSignature` if you want to ensure signature verification isn't skipped for those releases.
 
 If you're using Azure Pipelines, pass `-AzurePipelinePath` to make `go` commands work in future steps.
 
