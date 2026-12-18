@@ -4,7 +4,7 @@
 # Set up the Git author, in preparation to create a PR.
 
 steps:
-  # Include the App's user ID (not the App ID) in its GitHub noreply address.
+  # Include App's User ID in email address (not App ID), from https://api.github.com/users/bot-for-go%5Bbot%5D
   - script: |
       git config --global user.name "bot-for-go[bot]"
       git config --global user.email "199222863+bot-for-go[bot]@users.noreply.github.com"
