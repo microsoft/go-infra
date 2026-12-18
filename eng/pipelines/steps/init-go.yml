@@ -3,13 +3,8 @@
 
 # Set up Go tool in the build machine. This is in a template to make version updates easy.
 
-parameters:
-  - name: version
-    type: string
-    default: '1.27'
-
 steps:
   - task: GoTool@0
     inputs:
-      version: ${{ parameters.version }}
+      version: '1.27'
       goDownloadUrl: 'https://aka.ms/golang/release/latest'
