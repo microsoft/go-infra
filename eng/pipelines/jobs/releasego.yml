@@ -18,6 +18,10 @@ parameters:
   releaseIssue: nil
   # A string of flags to pass "add-retry-instructions" for this job, or empty string to skip.
   retryInstructionsFlags: ''
+  # Map each retry field to its supplied value, even if the job doesn't generate retry instructions.
+  # The job rejects labels for the wrong field and strips matching labels before
+  # setting the polling variables. Plain values are used as supplied.
+  retryParameters: {}
 
   # Additional variables to include.
   variables: {}
@@ -78,6 +82,12 @@ jobs:
           buildStatus: InProgress
           start: true
 
+      - ${{ if ne(convertToJson(parameters.retryParameters), '{}') }}:
+        - script: releasego validate-retry-parameters
+          displayName: Validate retry parameters
+          env:
+            RELEASE_RETRY_PARAMETERS: ${{ convertToJson(parameters.retryParameters) }}
+
       - script: |
           releasego check-limits \
             -github-app-client-id '$(GitHubApp-bot-for-go-client-id)' \
@@ -100,6 +110,8 @@ jobs:
             releasego add-retry-instructions ${{ parameters.retryInstructionsFlags }}
           displayName: 🔁 Add "Extensions" tab retry instructions
           condition: always()
+          env:
+            RELEASE_RETRY_PARAMETERS: ${{ convertToJson(parameters.retryParameters) }}
 
       - template: ../steps/report.yml
         parameters:
