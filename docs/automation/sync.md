@@ -25,16 +25,31 @@ Manual and scheduled runs use the same configuration.
 On the first run that sees the branch in both upstream Go and its GitHub mirror, sync creates `microsoft/release-branch.go1.N` from `microsoft/main` unless the Microsoft branch already exists.
 It does not wait for an RC tag.
 
-Sync opens these PRs if needed and leaves them for manual approval:
+> [!TIP]
+> If you need an earlier base, create the release branch at that commit in `microsoft/go` before the sync run that would otherwise create it.
+>
+> If you don't manage to catch it in time, that's ok.
+> Sync never resets an existing release branch.
+> It leaves open preparation PRs alone, so you can manually edit them.
 
-* On the release branch, update the `go` submodule to the latest commit shared by upstream and the mirror. Fix any patch conflicts in this PR.
-* On `microsoft/main`, wait until upstream Go bumps [`internal/goversion.Version`](https://go.googlesource.com/go/+/HEAD/src/internal/goversion/goversion.go) on `master` to N+1 before starting the Go 1.(N+1) notes and removing the old 1.N notes file.
-  The release branch is created during the freeze, while `master` still targets Go 1.N.
-  * To avoid deleting possibly intentional changes, if the 1.N notes file in `microsoft/main` differs from the file in `microsoft/release-branch.go1.N`, it is not removed.
+On the release branch, sync opens a PR that updates the `go` submodule to the latest commit shared by upstream and the mirror.
+A developer must fix any patch conflicts in this PR.
+Unlike periodic and release-day sync PRs, it doesn't use automatic approval.
 
-If you need an earlier base, create the release branch at that commit in `microsoft/go` before the next sync.
-Sync never resets an existing release branch.
-It leaves open preparation PRs alone so maintainers can edit them.
+Later, on `microsoft/main`, sync starts the Go 1.(N+1) notes and removes the old 1.N notes file.
+This happens after upstream Go bumps [`internal/goversion.Version`](https://go.googlesource.com/go/+/HEAD/src/internal/goversion/goversion.go) on `master` to N+1.
+To avoid deleting possibly intentional changes, if the 1.N notes file in `microsoft/main` differs from the file in `microsoft/release-branch.go1.N`, it is not removed.
+This PR also doesn't use automatic approval.
+
+> [!NOTE]
+> The release branch is created during the upstream freeze: `master` still targets Go 1.N, and changes in `master` are periodically merged into the release branch.
+> We do the same in our fork.
+>
+> If we didn't periodically merge in our fork, patch conflict resolution commits would be duplicated in both the release branch and the main branch.
+>
+> Merging from `microsoft/main` into the `microsoft/release-branch.go1.N` branch means we can't create N+1 release notes in `microsoft/main` yet.
+> The N+1 release notes and deletion of the release notes for N would show up in the release branch too.
+
 If sync pushes a preparation branch but fails to open its PR, the next run rebuilds any still-needed change from the current base and replaces that branch.
 
 To preview the cut without pushing branches or opening PRs, run `go run ./cmd/sync -n`.
