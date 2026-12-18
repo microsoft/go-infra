@@ -10,18 +10,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/google/go-github/v92/github"
-	"github.com/microsoft/go-infra/executil"
 	"github.com/microsoft/go-infra/gitcmd"
 	"github.com/microsoft/go-infra/gitpr"
 	"github.com/microsoft/go-infra/msmajorversions"
 )
 
 type releaseCut struct {
-	version, notesVersion string
+	version, notesVersion string // Go versions for the release branch and upstream HEAD, respectively.
 	goBranchPoint         string // SHA of the merge base of upstream HEAD and the selected Go release commit.
 	releaseBase           string // SHA at the tip of the target release branch, or of main if creating it.
 	newBranch             bool
@@ -33,10 +33,11 @@ type releaseCut struct {
 
 // prepareNextRelease prepares microsoft/go for the next Go major version once
 // its release branch exists upstream and in the configured mirror. It creates
-// the Microsoft release branch from microsoft/main if needed, then proposes
-// two changes: update the go submodule on the release branch to the latest
-// commit shared by upstream and the mirror, and start the following version's
-// release notes on microsoft/main. Without a mirror it uses the upstream tip.
+// the Microsoft release branch from microsoft/main if needed and proposes
+// updating its go submodule to the latest commit shared by upstream and the
+// mirror. Without a mirror it uses the upstream tip. It proposes starting the
+// following version's notes on microsoft/main only once upstream HEAD has
+// switched to that version.
 //
 // One atomic push publishes the locally prepared PR branches and, if needed,
 // the new release branch. Separate GitHub calls open the PRs for human review;
@@ -79,8 +80,7 @@ func prepareNextRelease(f *Flags, dir string, entry ConfigEntry) error {
 		}
 	}
 	cut := &releaseCut{
-		version:      version,
-		notesVersion: msmajorversions.AfterNextVersion,
+		version: version,
 		notesRefs: gitpr.SyncPRRefSet{
 			UpstreamName: target,
 			PRRefSet:     gitpr.PRRefSet{Name: entry.MainBranch, Purpose: "prepare-notes-go" + version},
@@ -100,7 +100,7 @@ func prepareNextRelease(f *Flags, dir string, entry ConfigEntry) error {
 func (c *releaseCut) selectGoCommit(dir string, entry *ConfigEntry, auth gitcmd.URLAuther, b *gitpr.SyncPRRefSet) error {
 	var err error
 	if entry.UpstreamMirror != "" {
-		b.Commit, err = executil.SpaceTrimmedCombinedOutput(executil.Dir(dir, "git", "merge-base", b.UpstreamLocalBranch(), b.UpstreamMirrorLocalBranch()))
+		b.Commit, err = mergeBase(dir, b.UpstreamLocalBranch(), b.UpstreamMirrorLocalBranch())
 	} else {
 		b.Commit, err = gitcmd.RevParse(dir, b.UpstreamLocalBranch())
 	}
@@ -113,11 +113,30 @@ func (c *releaseCut) selectGoCommit(dir string, entry *ConfigEntry, auth gitcmd.
 	if err != nil {
 		return fmt.Errorf("fetching upstream HEAD: %w", err)
 	}
-	c.goBranchPoint, err = executil.SpaceTrimmedCombinedOutput(executil.Dir(dir, "git", "merge-base", defaultTip, b.Commit))
+	c.goBranchPoint, err = mergeBase(dir, defaultTip, b.Commit)
 	if err != nil {
 		return fmt.Errorf("finding the upstream branch point for %s: %w", b.UpstreamName, err)
 	}
-	return nil
+	c.notesVersion, err = goDevelopmentVersion(dir, defaultTip)
+	return err
+}
+
+// Like Go's cmd/dist, expect a single-line "const Version = <integer>" declaration.
+var goVersionPattern = regexp.MustCompile(`(?m)^const Version = (\d+)\r?$`)
+
+// Go bumps internal/goversion.Version when the tree reopens for development,
+// not when it creates the release branch during the freeze. See go.dev/issue/40705.
+func goDevelopmentVersion(dir, head string) (string, error) {
+	const name = "src/internal/goversion/goversion.go"
+	src, err := gitcmd.Show(dir, head+":"+name)
+	if err != nil {
+		return "", fmt.Errorf("reading %s at upstream HEAD %s: %w", name, head, err)
+	}
+	match := goVersionPattern.FindStringSubmatch(src)
+	if match == nil {
+		return "", fmt.Errorf("expected 'const Version = <integer>' in %s at upstream HEAD %s", name, head)
+	}
+	return "1." + match[1], nil
 }
 
 func (c *releaseCut) preparePRBranches(dir string, entry *ConfigEntry, auth gitcmd.URLAuther, b *gitpr.SyncPRRefSet) error {
@@ -164,12 +183,16 @@ func (c *releaseCut) onReleaseLine(dir, commit, tip string) (bool, error) {
 	return slices.Contains(strings.Fields(out), commit), err
 }
 
-// checkPreparation skips a submodule update already made on the release branch
-// or a PR branch already in review. Otherwise RemoteCommit supplies the push
+// checkPreparation skips notes before upstream reopens, completed submodule
+// updates, and PRs already in review. Otherwise RemoteCommit supplies the push
 // lease: replace the old PR branch only if its tip hasn't changed.
 func (c *releaseCut) checkPreparation(f *Flags, dir, submodule string, target *gitpr.Remote, branch *changedBranch) error {
 	b := branch.Refs
 	if b == &c.notesRefs {
+		if want := msmajorversions.AfterNextVersion; c.notesVersion != want {
+			branch.SkipReason = fmt.Sprintf("Waiting for Go %s development (upstream HEAD is Go %s)", want, c.notesVersion)
+			return nil
+		}
 		branch.RemoteCommit = c.notesPRHead
 	} else {
 		prepared, err := c.submodulePrepared(dir, b, submodule)
@@ -221,11 +244,11 @@ func (c *releaseCut) submodulePrepared(dir string, b *gitpr.SyncPRRefSet, submod
 	if onLine && c.submodulePRHead == "" {
 		return true, nil // A maintainer already prepared the release branch.
 	}
-	fork, err := gitcmd.CombinedOutput(dir, "merge-base", c.releaseBase, c.notesRefs.PRBranch())
+	fork, err := mergeBase(dir, c.releaseBase, c.notesRefs.PRBranch())
 	if err != nil {
 		return false, err
 	}
-	inherited, err := gitcmd.GetSubmoduleCommitAtRev(dir, submodule, strings.TrimSpace(fork))
+	inherited, err := gitcmd.GetSubmoduleCommitAtRev(dir, submodule, fork)
 	if err != nil {
 		return false, err
 	}

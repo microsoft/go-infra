@@ -33,7 +33,7 @@ var Current = latestStable()
 var Next = nextStable()
 
 // AfterNextVersion is the version after Next, in "1.N" form. Its release notes
-// start on main when the release branch for Next is created.
+// start on main when upstream opens development for that version.
 var AfterNextVersion = majorVersion(2)
 
 //go:embed CURRENT_MAJOR
