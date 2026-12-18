@@ -173,7 +173,7 @@ AzDO supports [variable templates](https://docs.microsoft.com/en-us/azure/devops
 
 For example, when defining a job's pool name:
 
-* A macro expansion `$(example)` can define a job's pool name. A `matrix` variable can also select the `ImageOverride` demand, as in [the PR pipeline](/eng/pipelines/pr-pipeline.yml).
+* A macro expansion `$(example)` will evaluate to define a job's pool name, but won't evaluate to define the demands on that pool.
 * A runtime expression `$[example]` will not evaluate in either case.
 * A template expression `${{ example }}` will always work.
 

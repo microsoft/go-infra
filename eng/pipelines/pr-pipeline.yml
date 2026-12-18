@@ -29,14 +29,18 @@ jobs:
 
       - template: steps/init-go.yml
       - template: steps/set-bot-git-author.yml
-      - script: go test -json ./... > "$(Build.StagingDirectory)/TestResults.json"
+
+      - script: |
+          go test -json ./... > "$(Build.StagingDirectory)/TestResults.json"
         displayName: Test
 
-      - script: go test -json -race ./... >> "$(Build.StagingDirectory)/TestResults.json"
+      - script: |
+          go test -json -race ./... >> "$(Build.StagingDirectory)/TestResults.json"
         displayName: Test Telemetry
         workingDirectory: $(Build.SourcesDirectory)/telemetry
 
-      - script: go run ./cmd/json2junit -in "$(Build.StagingDirectory)/TestResults.json" -out "$(Build.StagingDirectory)/TestResults.xml"
+      - script: |
+          go run ./cmd/json2junit -in "$(Build.StagingDirectory)/TestResults.json" -out "$(Build.StagingDirectory)/TestResults.xml"
         displayName: Convert test results to JUnit format
         condition: succeededOrFailed()
 
