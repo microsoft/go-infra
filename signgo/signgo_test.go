@@ -1,15 +1,15 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-package main
+package signgo
 
 import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -20,17 +20,30 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
-var goPolicyFixture = filepath.Join("testdata", "go-policy.json")
+func goPolicy() Policy {
+	return Policy{
+		WindowsProfile:   "TestWindows",
+		PGPProfile:       "TestPGP",
+		MacHardenProfile: "TestMacHarden",
+		MacAppName:       "TestApp",
+		Archives: []ArchiveRule{
+			{Match: "go*.zip", Kind: WindowsZIP, Entries: []string{"*.exe"}},
+			{Match: "go*darwin*.tar.gz", Kind: MacOSTarGz, Entries: []string{"go/bin/*", "go/pkg/tool/*/*"}},
+			{Match: "go*.tar.gz", Kind: ArchiveOnly},
+		},
+	}
+}
 
-func testOptions(t *testing.T) options {
+func testOptions(t *testing.T) Options {
 	t.Helper()
-	var o options
-	o.bindFlags(flag.NewFlagSet("signgo", flag.ContinueOnError))
-	o.filesGlob = filepath.Join(t.TempDir(), "*")
-	o.outputRoot = t.TempDir()
-	return o
+	return Options{
+		FilesGlob:  filepath.Join(t.TempDir(), "*"),
+		OutputRoot: t.TempDir(),
+		Policy:     goPolicy(),
+	}
 }
 
 func setSystemTemp(t *testing.T, dir string) {
@@ -46,15 +59,14 @@ func TestSigningWithoutMakeCat(t *testing.T) {
 	setSystemTemp(t, temp)
 	writeTestFile(t, filepath.Join(temp, "unrelated"), "keep")
 	o := testOptions(t)
-	o.policyFile = goPolicyFixture
 	const name, contents = "go1.26.9-1.src.tar.gz", "unchanged archive"
-	in := filepath.Join(filepath.Dir(o.filesGlob), name)
+	in := filepath.Join(filepath.Dir(o.FilesGlob), name)
 	writeTestFile(t, in, contents)
 	writeTestFile(t, in+".sha256", "stale checksum")
-	if err := run(t.Context(), o); err != nil {
+	if err := Sign(t.Context(), o); err != nil {
 		t.Fatal(err)
 	}
-	dest := os.DirFS(filepath.Join(o.outputRoot, "signed"))
+	dest := os.DirFS(filepath.Join(o.OutputRoot, "signed"))
 	names, err := fs.Glob(dest, "*")
 	if err != nil || !slices.Equal(names, []string{name, name + ".sha256", name + ".sig"}) {
 		t.Fatalf("release output: %v, %v", names, err)
@@ -80,14 +92,14 @@ func TestSigningWithoutMakeCat(t *testing.T) {
 			t.Fatalf("unexpected system temp contents after signing: %v, %v", entries, err)
 		}
 	}
-	checkCleanup(o.outputRoot)
+	checkCleanup(o.OutputRoot)
 
-	o.outputRoot = t.TempDir()
-	o.signType = "real"
-	if err := run(t.Context(), o); !errors.Is(err, exec.ErrNotFound) {
+	o.OutputRoot = t.TempDir()
+	o.Mode = Real
+	if err := Sign(t.Context(), o); !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("real signing without MakeCat: %v", err)
 	}
-	checkCleanup(o.outputRoot)
+	checkCleanup(o.OutputRoot)
 }
 
 func TestTempDirInsideOutputRoot(t *testing.T) {
@@ -95,6 +107,74 @@ func TestTempDirInsideOutputRoot(t *testing.T) {
 	setSystemTemp(t, root)
 	if _, err := newSigningTempDir(root); err == nil || !strings.Contains(err.Error(), "outside output root") {
 		t.Fatalf("expected overlapping output and temporary directories to be rejected: %v", err)
+	}
+}
+
+func TestSignRequiresMatchingEntries(t *testing.T) {
+	isolateMakeCatSearch(t)
+	for _, tc := range []struct {
+		archive, zipPattern, macPattern string
+	}{
+		{"widget.zip", `bin\*.exe`, "bin/*"},
+		{"widget.tgz", "bin/*.exe", "libexec/*"},
+	} {
+		t.Run(tc.archive, func(t *testing.T) {
+			o := testOptions(t)
+			o.Policy.Archives = []ArchiveRule{
+				{Match: "*.zip", Kind: WindowsZIP, Entries: []string{tc.zipPattern}},
+				{Match: "*.tgz", Kind: MacOSTarGz, Entries: []string{tc.macPattern}},
+			}
+			input := filepath.Dir(o.FilesGlob)
+			files := fstest.MapFS{"bin/widget.exe": {Data: []byte("unsigned")}}
+			if err := withZipCreate(filepath.Join(input, "widget.zip"), func(w *zip.Writer) error {
+				return w.AddFS(files)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := withTarGzCreate(filepath.Join(input, "widget.tgz"), func(w *tar.Writer) error {
+				return w.AddFS(files)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			err := Sign(t.Context(), o)
+			if err == nil || !strings.Contains(err.Error(), tc.archive) || !strings.Contains(err.Error(), "no regular files") {
+				t.Fatalf("expected no matching files in %s, got %v", tc.archive, err)
+			}
+			if _, err := os.Stat(filepath.Join(o.OutputRoot, "signed")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("unexpected signing output: %v", err)
+			}
+		})
+	}
+}
+
+func TestCanceledArchiveExtraction(t *testing.T) {
+	p := goPolicy()
+	a, err := newArchive(filepath.Join(t.TempDir(), "go.windows.zip"), t.TempDir(), &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := withZipCreate(a.path, func(w *zip.Writer) error {
+		return w.AddFS(fstest.MapFS{"go.exe": {Data: []byte("unsigned")}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := a.prepareEntriesToSign(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation during extraction, got %v", err)
+	}
+}
+
+func TestChecksumDeadline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "widget.zip")
+	writeTestFile(t, path, "archive")
+	ctx, cancel := context.WithDeadline(t.Context(), time.Time{})
+	defer cancel()
+	if err := writeChecksumFile(ctx, path); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected an expired deadline, got %v", err)
+	}
+	if _, err := os.Stat(path + ".sha256"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("unexpected checksum output: %v", err)
 	}
 }
 
@@ -157,21 +237,21 @@ func TestEmbeddedProjectRestoreSources(t *testing.T) {
 	project := filepath.Join(dir, "Sign.csproj")
 	writeTestFile(t, project, string(signingProject))
 	writeTestSigningFeed(t, dir)
-	policyDir := filepath.Join(dir, "policy")
-	if err := os.Mkdir(policyDir, 0o755); err != nil {
+	configDir := filepath.Join(dir, "config")
+	if err := os.Mkdir(configDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	restore := func() ([]byte, error) {
 		cmd := exec.CommandContext(t.Context(), "dotnet", "restore", project, "--force", "--packages", t.TempDir())
-		cmd.Dir = policyDir
+		cmd.Dir = configDir
 		return cmd.CombinedOutput()
 	}
 	if out, err := restore(); err != nil {
 		t.Fatalf("restore using inherited feed: %v:\n%s", err, out)
 	}
-	writeTestFile(t, filepath.Join(policyDir, "NuGet.config"), `<configuration><packageSources><clear /></packageSources></configuration>`)
+	writeTestFile(t, filepath.Join(configDir, "NuGet.config"), `<configuration><packageSources><clear /></packageSources></configuration>`)
 	if out, err := restore(); err == nil || !bytes.Contains(out, []byte("Microsoft.VisualStudioEng.MicroBuild.Core")) {
-		t.Fatalf("expected the policy-side config to exclude the inherited feed, got %v:\n%s", err, out)
+		t.Fatalf("expected the caller's config to exclude the inherited feed, got %v:\n%s", err, out)
 	}
 }
 
@@ -192,20 +272,21 @@ func TestEmbeddedProjectSigning(t *testing.T) {
 	requireMakeCat(t)
 	requireDotnetSDK(t)
 	o := testOptions(t)
-	o.signType = "real"
-	policyDir := t.TempDir()
-	o.policyFile = filepath.Join(policyDir, "widget.json")
-	writeTestFile(t, o.policyFile, `{
-		"windowsProfile":"WidgetWindows", "pgpProfile":"WidgetPGP",
-		"macHardenProfile":"WidgetMacHarden", "macAppName":"Widget & Co",
-		"archives":[
-			{"match":"*-win.zip","kind":"windows-zip","entries":["*.dll"]},
-			{"match":"*-mac.tgz","kind":"macos-tar-gz","entries":["widget/libexec/*"]}
-		]
-	}`)
-	writeTestSigningFeed(t, policyDir)
+	o.Mode = Real
+	o.Policy = Policy{
+		WindowsProfile:   "WidgetWindows",
+		PGPProfile:       "WidgetPGP",
+		MacHardenProfile: "WidgetMacHarden",
+		MacAppName:       "Widget & Co",
+		Archives: []ArchiveRule{
+			{Match: "*-win.zip", Kind: WindowsZIP, Entries: []string{"*.dll"}},
+			{Match: "*-mac.tgz", Kind: MacOSTarGz, Entries: []string{"widget/libexec/*"}},
+		},
+	}
+	o.NuGetConfigDir = t.TempDir()
+	writeTestSigningFeed(t, o.NuGetConfigDir)
 
-	input := filepath.Dir(o.filesGlob)
+	input := filepath.Dir(o.FilesGlob)
 	const win, mac = "widget-win.zip", "widget-mac.tgz"
 	const dll = "plugins/nested/widget & helper;1.dll"
 	if err := withZipCreate(filepath.Join(input, win), func(w *zip.Writer) error {
@@ -228,16 +309,16 @@ func TestEmbeddedProjectSigning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := run(t.Context(), o); err != nil {
+	if err := Sign(t.Context(), o); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(o.outputRoot, "diag", "obj", "project.assets.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(o.OutputRoot, "diag", "obj", "project.assets.json")); err != nil {
 		t.Fatalf("missing restore diagnostics from the embedded project: %v", err)
 	}
-	if entries, err := fs.Glob(os.DirFS(policyDir), "*"); err != nil || !slices.Equal(entries, []string{"NuGet.config", "feed", "widget.json"}) {
-		t.Fatalf("unexpected files in caller's policy directory: %v, %v", entries, err)
+	if entries, err := fs.Glob(os.DirFS(o.NuGetConfigDir), "*"); err != nil || !slices.Equal(entries, []string{"NuGet.config", "feed"}) {
+		t.Fatalf("unexpected files in caller's config directory: %v, %v", entries, err)
 	}
-	signedDir := filepath.Join(o.outputRoot, "signed")
+	signedDir := filepath.Join(o.OutputRoot, "signed")
 	dest := os.DirFS(signedDir)
 	for _, name := range []string{win, mac} {
 		sig, err := fs.ReadFile(dest, name+".sig")
@@ -268,7 +349,7 @@ func TestEmbeddedProjectSigning(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	data := readWorkDiagnostic(t, o.outputRoot, mac+".FilesToNotarize.zip")
+	data := readWorkDiagnostic(t, o.OutputRoot, mac+".FilesToNotarize.zip")
 	bundle, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
@@ -277,7 +358,7 @@ func TestEmbeddedProjectSigning(t *testing.T) {
 		t.Error("notarization bundle must contain only the selected compiler")
 	}
 	for file, want := range map[string]string{"harden.log": "WidgetMacHarden", "notary.log": "Widget & Co"} {
-		got, err := os.ReadFile(filepath.Join(o.outputRoot, "diag", file))
+		got, err := os.ReadFile(filepath.Join(o.OutputRoot, "diag", file))
 		if err != nil || strings.TrimSpace(string(got)) != want {
 			t.Errorf("%s: got %q (%v), want %q", file, got, err, want)
 		}
@@ -301,42 +382,33 @@ func TestEmbeddedProjectSigning(t *testing.T) {
 }
 
 func TestMacHardenProfileRequirement(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "policy.json")
-	const profiles = `{"windowsProfile":"W","pgpProfile":"P",`
-	writeTestFile(t, file, profiles+`"macAppName":"App","archives":[{"match":"*.tgz","kind":"macos-tar-gz","entries":["bin/*"]}]}`)
-	if _, err := loadPolicy(file); err == nil || !strings.Contains(err.Error(), "requires macHardenProfile") {
+	p := goPolicy()
+	p.MacHardenProfile = ""
+	if err := p.validate(); err == nil || !strings.Contains(err.Error(), "requires MacHardenProfile") {
 		t.Fatalf("macOS policy without a hardening profile: %v", err)
 	}
-	writeTestFile(t, file, profiles+`"archives":[{"match":"*.zip","kind":"windows-zip","entries":["*.exe"]},{"match":"*.tgz","kind":"archive"}]}`)
-	if _, err := loadPolicy(file); err != nil {
+	p.Archives = []ArchiveRule{
+		{Match: "*.zip", Kind: WindowsZIP, Entries: []string{"*.exe"}},
+		{Match: "*.tgz", Kind: ArchiveOnly},
+	}
+	if err := p.validate(); err != nil {
 		t.Fatalf("non-macOS policy without a hardening profile: %v", err)
 	}
 }
 
-func TestRequiredPathFlags(t *testing.T) {
-	policy, err := filepath.Abs(goPolicyFixture)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestRequiredOptions(t *testing.T) {
 	for _, tc := range []struct {
-		missing string
-		args    []string
+		want string
+		opts Options
 	}{
-		{"-policy", []string{"-files", "*.zip", "-o", "out"}},
-		{"-files", []string{"-policy", policy, "-o", "out"}},
-		{"-o", []string{"-policy", policy, "-files", "*.zip", "-sign-type", "real"}},
+		{"invalid signing policy", Options{FilesGlob: "*.zip", OutputRoot: "out"}},
+		{"FilesGlob is required", Options{Policy: goPolicy(), OutputRoot: "out"}},
+		{"OutputRoot is required", Options{Policy: goPolicy(), FilesGlob: "*.zip", Mode: Real}},
 	} {
-		t.Run(tc.missing, func(t *testing.T) {
+		t.Run(tc.want, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			var o options
-			flags := flag.NewFlagSet("signgo", flag.ContinueOnError)
-			o.bindFlags(flags)
-			if err := flags.Parse(tc.args); err != nil {
-				t.Fatal(err)
-			}
-			want := tc.missing + " is required"
-			if err := run(t.Context(), o); err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatalf("got %v, want %q", err, want)
+			if err := Sign(t.Context(), tc.opts); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 			if entries, err := os.ReadDir("."); err != nil || len(entries) != 0 {
 				t.Fatalf("working directory should be empty; got %v, %v", entries, err)
@@ -347,25 +419,28 @@ func TestRequiredPathFlags(t *testing.T) {
 
 func TestRejectInvalidSigningInputs(t *testing.T) {
 	o := testOptions(t)
-	o.policyFile = goPolicyFixture
-	o.signType = "production"
-	if err := run(t.Context(), o); err == nil || !strings.Contains(err.Error(), "-sign-type") {
+	o.Mode = "production"
+	if err := Sign(t.Context(), o); err == nil || !strings.Contains(err.Error(), "unknown signing mode") {
 		t.Fatalf("invalid signing mode: %v", err)
 	}
-	o.signType = "test"
-	writeTestFile(t, filepath.Join(filepath.Dir(o.filesGlob), "unexpected.zip"), "unknown archive")
-	if err := run(t.Context(), o); err == nil || !strings.Contains(err.Error(), "no signing rule") {
+	o.Mode = Test
+	writeTestFile(t, filepath.Join(filepath.Dir(o.FilesGlob), "unexpected.zip"), "unknown archive")
+	if err := Sign(t.Context(), o); err == nil || !strings.Contains(err.Error(), "no signing rule") {
 		t.Fatalf("unexpected input in Go policy: %v", err)
 	}
-	o.policyFile = filepath.Join(t.TempDir(), "policy.json")
-	for _, tc := range []struct{ rule, want string }{
-		{`{"match":"*","kind":"archive","entires":["*.dll"]}`, "unknown field"},
-		{`{"match":"*","kind":"windows-zip","entries":["bad*["]}`, "invalid glob"},
-		{`{"match":"*","kind":"macos-tar-gz","entries":["bin/*"]}`, "requires macAppName"},
+	o.Policy = Policy{WindowsProfile: "W", PGPProfile: "P"}
+	for _, tc := range []struct {
+		rule ArchiveRule
+		want string
+	}{
+		{ArchiveRule{Match: "*"}, "unknown archive kind"},
+		{ArchiveRule{Match: "*", Kind: ArchiveOnly, Entries: []string{"*.dll"}}, "cannot sign entries"},
+		{ArchiveRule{Match: "*", Kind: WindowsZIP, Entries: []string{"bad*["}}, "invalid glob"},
+		{ArchiveRule{Match: "*", Kind: MacOSTarGz, Entries: []string{"bin/*"}}, "requires MacAppName"},
 	} {
-		writeTestFile(t, o.policyFile, `{"windowsProfile":"W","pgpProfile":"P","archives":[`+tc.rule+`]}`)
-		if err := run(t.Context(), o); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("rule %s: got %v, want %q", tc.rule, err, tc.want)
+		o.Policy.Archives = []ArchiveRule{tc.rule}
+		if err := Sign(t.Context(), o); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("rule %+v: got %v, want %q", tc.rule, err, tc.want)
 		}
 	}
 }

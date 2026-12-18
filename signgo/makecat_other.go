@@ -3,7 +3,7 @@
 
 //go:build !windows
 
-package main
+package signgo
 
 // findMakeCat returns the absolute path to makecat.exe on PATH.
 func findMakeCat() (string, error) {

@@ -1,7 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-package main
+// Package signgo signs release archives and their contents with Microsoft MicroBuild.
+package signgo
 
 import (
 	"context"
@@ -9,7 +10,6 @@ import (
 	_ "embed"
 	"encoding/xml"
 	"errors"
-	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -17,101 +17,80 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 )
-
-const description = `
-Sign release archives using MicroBuild and the caller's signing policy.
-Windows binaries are signed and macOS binaries are hardened and notarized before repacking.
-Detached signatures, Authenticode catalogs, and SHA-256 files cover the final archive.
-Real signing requires MakeCat. On Windows, search WindowsSdkDir, PATH, then the standard Windows Kits installation.
-Test signing omits catalogs if MakeCat is missing.
-`
 
 //go:embed Sign.csproj
 var signingProject []byte
 
-type options struct {
-	filesGlob, outputRoot, signType, policyFile string
-	timeout                                     time.Duration
+// Mode selects how to sign the archives.
+type Mode string
+
+const (
+	// Test simulates signing without MicroBuild and writes placeholder signatures.
+	Test Mode = "test"
+	// Real invokes MicroBuild and requires the Windows SDK's MakeCat tool.
+	Real Mode = "real"
+)
+
+// Options configures one signing run.
+type Options struct {
+	// FilesGlob is a required [filepath.Glob] pattern for the input archives.
+	FilesGlob string
+	// OutputRoot is a required directory for signed/ and diag/ outputs.
+	OutputRoot string
+	// Policy specifies the required signing profiles and archive rules.
+	Policy Policy
+	// Mode defaults to [Test].
+	Mode Mode
+	// NuGetConfigDir is the working directory for dotnet, which uses NuGet.config
+	// there if present. If empty, dotnet runs in the caller's working directory.
+	NuGetConfigDir string
 }
 
-func (o *options) bindFlags(f *flag.FlagSet) {
-	f.StringVar(&o.policyFile, "policy", "", "Required path to the signing policy JSON file. Real signing uses NuGet.config from the same directory if present.")
-	f.StringVar(&o.filesGlob, "files", "", "Required glob of input archives to sign.")
-	f.StringVar(&o.outputRoot, "o", "", "Required output root: finished files go in signed/ and diagnostics in diag/.")
-	f.StringVar(&o.signType, "sign-type", "test", "Signing mode: test (simulate without MicroBuild) or real.")
-	f.DurationVar(&o.timeout, "timeout", 0, "Timeout for signing operations; zero means no timeout.")
-}
-
-func main() {
-	var opts options
-	opts.bindFlags(flag.CommandLine)
-	help := flag.Bool("h", false, "Print this help message.")
-
-	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "Usage: signgo -policy <file> -files <glob> -o <artifact-root> [flags]")
-		flag.PrintDefaults()
-		fmt.Fprintf(flag.CommandLine.Output(), "%s\n", description)
+// Sign signs selected entries, repacks the archives, and writes the final archives,
+// detached signatures, catalogs, and checksums to signed/ under opts.OutputRoot.
+// Test signing omits catalogs if MakeCat is unavailable. Sign collects diagnostics
+// in diag/ even if signing fails. It does not clear previous outputs.
+func Sign(ctx context.Context, opts Options) (err error) {
+	if opts.FilesGlob == "" {
+		return errors.New("FilesGlob is required")
 	}
-
-	flag.Parse()
-	if *help {
-		flag.Usage()
-		return
+	if opts.OutputRoot == "" {
+		return errors.New("OutputRoot is required")
 	}
-
-	if flag.NArg() != 0 {
-		log.Fatalf("unexpected positional arguments: %q", flag.Args())
+	if opts.Mode == "" {
+		opts.Mode = Test
 	}
-	if err := run(context.Background(), opts); err != nil {
-		log.Printf("error: %v", err)
-		os.Exit(1)
+	if opts.Mode != Test && opts.Mode != Real {
+		return fmt.Errorf("unknown signing mode %q: want test or real", opts.Mode)
 	}
-}
-
-func run(ctx context.Context, opts options) (err error) {
-	if opts.policyFile == "" {
-		return errors.New("-policy is required")
+	if err := opts.Policy.validate(); err != nil {
+		return fmt.Errorf("invalid signing policy: %w", err)
 	}
-	if opts.filesGlob == "" {
-		return errors.New("-files is required")
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if opts.outputRoot == "" {
-		return errors.New("-o is required")
-	}
-	if opts.signType != "test" && opts.signType != "real" {
-		return fmt.Errorf("unknown -sign-type %q: want test or real", opts.signType)
-	}
-	if opts.timeout < 0 {
-		return errors.New("-timeout must not be negative")
-	}
-	if opts.timeout != 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, opts.timeout)
-		defer cancel()
-	}
-	p, err := loadPolicy(opts.policyFile)
-	if err != nil {
-		return fmt.Errorf("loading signing policy: %w", err)
-	}
-	tempDir, err := newSigningTempDir(opts.outputRoot)
+	tempDir, err := newSigningTempDir(opts.OutputRoot)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		diagDir := filepath.Join(opts.outputRoot, "diag")
+		diagDir := filepath.Join(opts.OutputRoot, "diag")
 		log.Printf("Consolidating diagnostic files in %q", diagDir)
 		diagErr := consolidateDiagnosticFiles(diagDir, tempDir)
 		err = errors.Join(err, diagErr, os.RemoveAll(tempDir))
+		// A canceled external tool can report an exit status instead of ctx.Err().
+		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+			err = errors.Join(err, ctxErr)
+		}
 	}()
-	if opts.signType == "real" {
+	if opts.Mode == Real {
 		if err := os.WriteFile(filepath.Join(tempDir, "Sign.csproj"), signingProject, 0o600); err != nil {
 			return err
 		}
 	}
 
-	archives, err := opts.findArchives(ctx, tempDir, p)
+	archives, err := opts.findArchives(ctx, tempDir)
 	if err != nil {
 		return err
 	}
@@ -152,7 +131,7 @@ func run(ctx context.Context, opts options) (err error) {
 
 	lookupMakeCat := sync.OnceValues(findMakeCat)
 	signatureFiles, err := flatMapSlice(archives, func(a *archive) ([]*fileToSign, error) {
-		return a.prepareArchiveSignatures(ctx, opts.signType, lookupMakeCat)
+		return a.prepareArchiveSignatures(ctx, opts.Mode, lookupMakeCat)
 	})
 	if err != nil {
 		return err
@@ -163,7 +142,7 @@ func run(ctx context.Context, opts options) (err error) {
 	}
 
 	log.Println("Copying finished files to destination")
-	signedDir := filepath.Join(opts.outputRoot, "signed")
+	signedDir := filepath.Join(opts.OutputRoot, "signed")
 	log.Printf("Destination directory: %q", signedDir)
 
 	for _, a := range archives {
@@ -175,7 +154,7 @@ func run(ctx context.Context, opts options) (err error) {
 	log.Println("Generating checksum files")
 
 	for _, a := range archives {
-		if err := writeChecksumFile(filepath.Join(signedDir, a.name)); err != nil {
+		if err := writeChecksumFile(ctx, filepath.Join(signedDir, a.name)); err != nil {
 			return err
 		}
 	}
@@ -209,8 +188,8 @@ func newSigningTempDir(outputRoot string) (string, error) {
 	return os.MkdirTemp(tmp, "go-infra-signgo-")
 }
 
-func (o *options) findArchives(ctx context.Context, tempDir string, p *policy) ([]*archive, error) {
-	files, err := filepath.Glob(o.filesGlob)
+func (o *Options) findArchives(ctx context.Context, tempDir string) ([]*archive, error) {
+	files, err := filepath.Glob(o.FilesGlob)
 	if err != nil {
 		return nil, fmt.Errorf("failed to glob files: %v", err)
 	}
@@ -242,7 +221,7 @@ func (o *options) findArchives(ctx context.Context, tempDir string, p *policy) (
 			outputNames[key] = f
 		}
 
-		a, err := newArchive(f, tempDir, p)
+		a, err := newArchive(f, tempDir, &o.Policy)
 		if err != nil {
 			return nil, fmt.Errorf("failed to process %q: %w", f, err)
 		}
@@ -250,13 +229,13 @@ func (o *options) findArchives(ctx context.Context, tempDir string, p *policy) (
 	}
 
 	if len(archives) == 0 {
-		return nil, fmt.Errorf("no archives found to sign matching glob %q", o.filesGlob)
+		return nil, fmt.Errorf("no archives found to sign matching glob %q", o.FilesGlob)
 	}
 
 	return archives, nil
 }
 
-func (o *options) sign(ctx context.Context, tempDir, step string, files []*fileToSign) error {
+func (o *Options) sign(ctx context.Context, tempDir, step string, files []*fileToSign) error {
 	if len(files) == 0 {
 		log.Printf("No files to sign for step %q", step)
 		return nil
@@ -267,16 +246,16 @@ func (o *options) sign(ctx context.Context, tempDir, step string, files []*fileT
 		return err
 	}
 	log.Printf("Signing with props file content:\n%s\n", props)
-	if o.signType == "test" {
+	if o.Mode == Test {
 		log.Printf("Testing signing: skipping MicroBuild tooling.")
 		for _, f := range files {
 			if step == "4-Sigs" && strings.HasSuffix(f.fullPath, ".sig") {
 				log.Printf("Replacing file with placeholder content to reduce size and simulate signature: %q", f.fullPath)
 				// Get a checksum to make the file content unique. Otherwise,
 				// publishing rejects the repeated file content.
-				checksum, err := fileSHA256(f.fullPath)
+				checksum, err := fileSHA256(ctx, f.fullPath)
 				if err != nil {
-					return fmt.Errorf("failed to read file %q: %v", f.fullPath, err)
+					return fmt.Errorf("failed to read file %q: %w", f.fullPath, err)
 				}
 				if err := os.WriteFile(
 					f.fullPath,
@@ -301,12 +280,11 @@ func (o *options) sign(ctx context.Context, tempDir, step string, files []*fileT
 		"/p:SignFilesDir="+tempDir,
 		"/p:FilesToSignPropsFile="+propsFilePath,
 		"/t:AfterBuild",
-		"/p:SignType="+o.signType,
+		"/p:SignType="+string(o.Mode),
 		"/bl:"+filepath.Join(tempDir, "Sign"+step+".binlog"),
 		"/v:n",
 	)
-	// Let the embedded project find an optional NuGet.config beside the policy.
-	cmd.Dir = filepath.Dir(o.policyFile)
+	cmd.Dir = o.NuGetConfigDir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	log.Printf("Running: %v", cmd)
@@ -345,16 +323,22 @@ func signingProps(files []*fileToSign) ([]byte, error) {
 	return xml.MarshalIndent(project, "", "  ")
 }
 
-func fileSHA256(path string) (string, error) {
+func fileSHA256(ctx context.Context, path string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	h := sha256.New()
-	if err := copyFromFile(h, path); err != nil {
+	if err := copyFromFile(contextWriter{ctx, h}, path); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-func writeChecksumFile(path string) error {
-	sum, err := fileSHA256(path)
+func writeChecksumFile(ctx context.Context, path string) error {
+	sum, err := fileSHA256(ctx, path)
 	if err != nil {
 		return err
 	}

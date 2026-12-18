@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-package main
+package signgo
 
 import (
 	"archive/tar"
@@ -76,18 +76,16 @@ func TestNewestSDKMakeCatSkipsBrokenOlderSDK(t *testing.T) {
 }
 
 func TestArchiveCatalogToolErrors(t *testing.T) {
-	p, err := loadPolicy(goPolicyFixture)
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := goPolicy()
 	for _, tt := range []struct {
-		name, signType string
-		brokenTool     bool
-		wantErr        bool
+		name       string
+		mode       Mode
+		brokenTool bool
+		wantErr    bool
 	}{
-		{name: "missing during test signing", signType: "test"},
-		{name: "missing during real signing", signType: "real", wantErr: true},
-		{name: "installed but broken", signType: "test", brokenTool: true, wantErr: true},
+		{name: "missing during test signing", mode: Test},
+		{name: "missing during real signing", mode: Real, wantErr: true},
+		{name: "installed but broken", mode: Test, brokenTool: true, wantErr: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			bin := isolateMakeCatSearch(t)
@@ -100,11 +98,11 @@ func TestArchiveCatalogToolErrors(t *testing.T) {
 			if err := os.WriteFile(path, []byte("archive"), 0o666); err != nil {
 				t.Fatal(err)
 			}
-			a, err := newArchive(path, t.TempDir(), p)
+			a, err := newArchive(path, t.TempDir(), &p)
 			if err != nil {
 				t.Fatal(err)
 			}
-			files, err := a.prepareArchiveSignatures(t.Context(), tt.signType, findMakeCat)
+			files, err := a.prepareArchiveSignatures(t.Context(), tt.mode, findMakeCat)
 			if info, statErr := os.Stat(filepath.Join(a.workDir, "archive.cdf")); statErr != nil || info.Size() == 0 {
 				t.Fatalf("expected a catalog definition even without a working MakeCat: %v", statErr)
 			}
@@ -141,36 +139,34 @@ func requireMakeCat(t *testing.T) {
 
 func TestArchiveCatalog(t *testing.T) {
 	requireMakeCat(t)
-	p, err := loadPolicy(goPolicyFixture)
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := goPolicy()
 	for _, tt := range []struct {
-		name, signType string
+		name string
+		mode Mode
 	}{
-		{"go.test.windows-arm64.zip", "real"},
-		{"go.test.linux-amd64.tar.gz", "real"},
-		{"go.test.darwin-arm64.tar.gz", "real"},
-		{"go.test.src.tar.gz", "real"},
-		{"go.testsign.windows-arm64.zip", "test"},
+		{"go.test.windows-arm64.zip", Real},
+		{"go.test.linux-amd64.tar.gz", Real},
+		{"go.test.darwin-arm64.tar.gz", Real},
+		{"go.test.src.tar.gz", Real},
+		{"go.testsign.windows-arm64.zip", Test},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			name := tt.name
 			dest, temp := t.TempDir(), t.TempDir()
-			o := options{signType: tt.signType}
-			a, err := newArchive(filepath.Join(t.TempDir(), name), temp, p)
+			a, err := newArchive(filepath.Join(t.TempDir(), name), temp, &p)
 			if err != nil {
 				t.Fatal(err)
 			}
 			prepareTestArchive(t, a)
-			files, err := a.prepareArchiveSignatures(t.Context(), o.signType, findMakeCat)
+			files, err := a.prepareArchiveSignatures(t.Context(), tt.mode, findMakeCat)
 			if err != nil || len(files) != 2 || files[0].fullPath != a.sigPath() {
 				t.Fatalf("preparing archive signatures: %v, %v", files, err)
 			}
-			if f := files[1]; filepath.Base(f.fullPath) != name+".cat" || f.authenticode != "Microsoft400" {
+			if f := files[1]; filepath.Base(f.fullPath) != name+".cat" || f.authenticode != p.WindowsProfile {
 				t.Fatalf("unexpected catalog signing request: %+v", f)
 			}
-			if tt.signType == "test" {
+			if tt.mode == Test {
+				o := Options{Mode: tt.mode}
 				if err := o.sign(t.Context(), temp, "4-Sigs", files); err != nil {
 					t.Fatal(err)
 				}

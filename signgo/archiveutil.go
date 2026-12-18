@@ -1,13 +1,14 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-package main
+package signgo
 
 import (
 	"archive/tar"
 	"archive/zip"
 	"cmp"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,18 @@ import (
 	"path/filepath"
 	"strings"
 )
+
+type contextWriter struct {
+	ctx context.Context
+	dst io.Writer
+}
+
+func (w contextWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.dst.Write(p)
+}
 
 func eachZipEntry(r *zip.ReadCloser, f func(*zip.File) error) error {
 	for _, file := range r.File {

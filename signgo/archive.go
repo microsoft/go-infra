@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-package main
+package signgo
 
 import (
 	"archive/tar"
@@ -23,8 +23,8 @@ type archive struct {
 	path string
 	name string
 
-	policy *policy
-	rule   archiveRule
+	policy *Policy
+	rule   ArchiveRule
 
 	// workDir is a work dir absolute path that is only used for processing this archive.
 	workDir string
@@ -38,7 +38,7 @@ type archive struct {
 
 const signingWorkingDirPrefix = "sign-work-"
 
-func newArchive(p, tempDir string, policy *policy) (*archive, error) {
+func newArchive(p, tempDir string, policy *Policy) (*archive, error) {
 	name := filepath.Base(p)
 	rule, err := policy.ruleFor(name)
 	if err != nil {
@@ -84,13 +84,13 @@ func (a *archive) extractedPath(name string) string {
 // of their extracted locations and details about how they should be signed.
 func (a *archive) prepareEntriesToSign(ctx context.Context) ([]*fileToSign, error) {
 	fail := func(err error) ([]*fileToSign, error) {
-		return nil, fmt.Errorf("failed to extract file from %q: %v", a.path, err)
+		return nil, fmt.Errorf("failed to extract file from %q: %w", a.path, err)
 	}
 
 	var results []*fileToSign
 
 	switch a.rule.Kind {
-	case windowsZip:
+	case WindowsZIP:
 		log.Printf("Extracting files to sign from %q", a.path)
 		zr, err := zip.OpenReader(a.path)
 		if err != nil {
@@ -117,7 +117,7 @@ func (a *archive) prepareEntriesToSign(ctx context.Context) ([]*fileToSign, erro
 				if err != nil {
 					return err
 				}
-				_, err = io.Copy(fWriter, fReader)
+				_, err = io.Copy(contextWriter{ctx, fWriter}, fReader)
 				return cmp.Or(err, fReader.Close())
 			}); err != nil {
 				return err
@@ -127,7 +127,10 @@ func (a *archive) prepareEntriesToSign(ctx context.Context) ([]*fileToSign, erro
 		}); err != nil {
 			return fail(err)
 		}
-	case macOSTarGz:
+		if err := a.rule.checkMatches(len(results)); err != nil {
+			return fail(err)
+		}
+	case MacOSTarGz:
 		// Store macOS files to sign in a zip. Zipping is needed for this platform specifically,
 		// and the "Zip=true" feature mentioned in the doc only works when signing on a macOS
 		// runtime, so we need to do it ourselves.
@@ -153,7 +156,7 @@ func (a *archive) prepareIndividualNotarize(ctx context.Context) ([]*fileToSign,
 		return nil, err
 	}
 
-	if a.rule.Kind != macOSTarGz {
+	if a.rule.Kind != MacOSTarGz {
 		return nil, nil
 	}
 
@@ -175,7 +178,7 @@ func (a *archive) prepareIndividualNotarize(ctx context.Context) ([]*fileToSign,
 func (a *archive) extractMacOSEntriesToZip(ctx context.Context, zw *zip.Writer) error {
 	// Open tar.gz macOS archive to put files into the zip.
 	writtenNames := make(map[string]struct{})
-	return withTarGzOpen(a.path, func(tr *tar.Reader) error {
+	if err := withTarGzOpen(a.path, func(tr *tar.Reader) error {
 		return eachTarEntry(tr, func(header *tar.Header, r io.Reader) error {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -194,16 +197,19 @@ func (a *archive) extractMacOSEntriesToZip(ctx context.Context, zw *zip.Writer) 
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(w, r)
+			_, err = io.Copy(contextWriter{ctx, w}, r)
 			return err
 		})
-	})
+	}); err != nil {
+		return err
+	}
+	return a.rule.checkMatches(len(writtenNames))
 }
 
 func (a *archive) repackSignedEntries(ctx context.Context) error {
 	targetPath := filepath.Join(a.workDir, a.name+".WithSignedContent")
 	switch a.rule.Kind {
-	case windowsZip:
+	case WindowsZIP:
 		log.Printf("Repacking signed content to %q", targetPath)
 		if err := withZipOpen(a.path, func(zr *zip.ReadCloser) error {
 			return withZipCreate(targetPath, func(zw *zip.Writer) error {
@@ -218,7 +224,7 @@ func (a *archive) repackSignedEntries(ctx context.Context) error {
 			return err
 		}
 		a.repackedPath = targetPath
-	case macOSTarGz:
+	case MacOSTarGz:
 		log.Printf("Repacking hardened content to %q", targetPath)
 		// Open the original tar.gz for header info and to read unchanged files from.
 		if err := withTarGzOpen(a.path, func(originalTR *tar.Reader) error {
@@ -309,7 +315,7 @@ func (a *archive) writeTarRepackEntry(hdr *tar.Header, original io.Reader, signe
 	return nil
 }
 
-func (a *archive) prepareArchiveSignatures(ctx context.Context, signType string, lookupMakeCat func() (string, error)) ([]*fileToSign, error) {
+func (a *archive) prepareArchiveSignatures(ctx context.Context, mode Mode, lookupMakeCat func() (string, error)) ([]*fileToSign, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -329,7 +335,7 @@ func (a *archive) prepareArchiveSignatures(ctx context.Context, signType string,
 	}
 	catalogPath, err := a.createWindowsCatalog(ctx, lookupMakeCat)
 	if err != nil {
-		if signType == "test" && errors.Is(err, exec.ErrNotFound) {
+		if mode == Test && errors.Is(err, exec.ErrNotFound) {
 			log.Printf("Skipping catalog for %q: Windows SDK MakeCat not found; see %s/archive.cdf in the diagnostics archive", a.name, filepath.Base(a.workDir))
 			return files, nil
 		}
