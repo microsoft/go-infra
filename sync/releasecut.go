@@ -100,7 +100,7 @@ func prepareNextRelease(f *Flags, dir string, entry ConfigEntry) error {
 func (c *releaseCut) selectGoCommit(dir string, entry *ConfigEntry, auth gitcmd.URLAuther, b *gitpr.SyncPRRefSet) error {
 	var err error
 	if entry.UpstreamMirror != "" {
-		b.Commit, err = mergeBase(dir, b.UpstreamLocalBranch(), b.UpstreamMirrorLocalBranch())
+		b.Commit, err = gitcmd.MergeBase(dir, b.UpstreamLocalBranch(), b.UpstreamMirrorLocalBranch())
 	} else {
 		b.Commit, err = gitcmd.RevParse(dir, b.UpstreamLocalBranch())
 	}
@@ -113,7 +113,7 @@ func (c *releaseCut) selectGoCommit(dir string, entry *ConfigEntry, auth gitcmd.
 	if err != nil {
 		return fmt.Errorf("fetching upstream HEAD: %w", err)
 	}
-	c.goBranchPoint, err = mergeBase(dir, defaultTip, b.Commit)
+	c.goBranchPoint, err = gitcmd.MergeBase(dir, defaultTip, b.Commit)
 	if err != nil {
 		return fmt.Errorf("finding the upstream branch point for %s: %w", b.UpstreamName, err)
 	}
@@ -244,7 +244,7 @@ func (c *releaseCut) submodulePrepared(dir string, b *gitpr.SyncPRRefSet, submod
 	if onLine && c.submodulePRHead == "" {
 		return true, nil // A maintainer already prepared the release branch.
 	}
-	fork, err := mergeBase(dir, c.releaseBase, c.notesRefs.PRBranch())
+	fork, err := gitcmd.MergeBase(dir, c.releaseBase, c.notesRefs.PRBranch())
 	if err != nil {
 		return false, err
 	}

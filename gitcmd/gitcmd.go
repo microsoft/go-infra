@@ -52,6 +52,11 @@ func RevParse(dir, rev string) (string, error) {
 	return executil.SpaceTrimmedCombinedOutput(executil.Dir(dir, "git", "rev-parse", rev))
 }
 
+// MergeBase returns a best common ancestor of the commits identified by a and b.
+func MergeBase(dir, a, b string) (string, error) {
+	return executil.SpaceTrimmedCombinedOutput(executil.Dir(dir, "git", "merge-base", a, b))
+}
+
 // Show runs "git show <spec>" and returns the content.
 func Show(dir, rev string) (string, error) {
 	return CombinedOutput(dir, "show", rev)
