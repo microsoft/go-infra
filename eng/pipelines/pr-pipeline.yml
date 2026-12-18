@@ -19,29 +19,7 @@ jobs:
     steps:
       - template: steps/checkout-unix-task.yml
       - template: steps/init-go.yml
-      - template: steps/set-bot-git-author.yml
-
-      - script: |
-          go test -json ./... >> $(Build.StagingDirectory)/TestResults.json
-        displayName: Test
-        
-      - script: |
-          go test -json -race ./... >> $(Build.StagingDirectory)/TestResults.json
-        displayName: Test Telemetry
-        workingDirectory: $(Build.SourcesDirectory)/telemetry
-
-      - script: |
-          go run ./cmd/json2junit -in $(Build.StagingDirectory)/TestResults.json -out $(Build.StagingDirectory)/TestResults.xml
-        displayName: Convert test results to JUnit format
-        condition: succeededOrFailed()
-
-      - task: PublishTestResults@2
-        displayName: Publish test results
-        condition: succeededOrFailed()
-        inputs:
-          testResultsFormat: JUnit
-          testResultsFiles: $(Build.StagingDirectory)/TestResults.xml
-          publishRunAttachments: true
+      - template: steps/pr-test.yml
 
       # If the failure was a mismatch with golden files, show the difference for easier diagnosis.
       - script: go test ./... -args update || true
@@ -51,6 +29,26 @@ jobs:
       - script: git diff
         displayName: (Failure diag) 🔍 Show golden file difference
         condition: failed()
+
+  - job: TestWindows
+    workspace:
+      clean: all
+    pool:
+      name: NetCore-Public
+      demands: ImageOverride -equals 1es-windows-2022-open
+    steps:
+      - checkout: self
+        fetchDepth: 1
+      - powershell: |
+          if ((Get-Content -Raw go.mod) -notmatch '(?m)^go (\d+\.\d+)\b') {
+            throw 'No Go version found in go.mod'
+          }
+          Write-Host "##vso[task.setvariable variable=GoVersion]$($Matches[1])"
+        displayName: Read Go version from go.mod
+      - template: steps/init-go.yml
+        parameters:
+          version: $(GoVersion)
+      - template: steps/pr-test.yml
 
   - template: jobs/fuzz.yml
     parameters:

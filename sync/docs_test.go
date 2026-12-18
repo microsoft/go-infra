@@ -19,7 +19,7 @@ import (
 
 func Test_MakeBranchPRs_Docs(t *testing.T) {
 	dir := t.TempDir()
-	target := filepath.Join(dir, "microsoft", "go")
+	target := filepath.ToSlash(filepath.Join(dir, "microsoft", "go"))
 	if err := setupMockRepo(target, "microsoft/main"); err != nil {
 		t.Fatal(err)
 	}

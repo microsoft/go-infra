@@ -1,0 +1,24 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+steps:
+  - template: set-bot-git-author.yml
+  - script: go test -json ./... > "$(Build.StagingDirectory)/TestResults.json"
+    displayName: Test
+
+  - script: go test -json -race ./... >> "$(Build.StagingDirectory)/TestResults.json"
+    displayName: Test Telemetry
+    workingDirectory: $(Build.SourcesDirectory)/telemetry
+    condition: and(succeeded(), eq(variables['Agent.OS'], 'Linux'))
+
+  - script: go run ./cmd/json2junit -in "$(Build.StagingDirectory)/TestResults.json" -out "$(Build.StagingDirectory)/TestResults.xml"
+    displayName: Convert test results to JUnit format
+    condition: succeededOrFailed()
+
+  - task: PublishTestResults@2
+    displayName: Publish test results
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: $(Build.StagingDirectory)/TestResults.xml
+      publishRunAttachments: true
