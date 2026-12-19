@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// Package signgo signs release archives and their contents with Microsoft MicroBuild.
+// Package signgo signs release archives and their contents with MicroBuild Signing.
 package signgo
 
 import (
@@ -35,6 +35,7 @@ const (
 // Options configures one signing run.
 type Options struct {
 	// FilesGlob is a required [filepath.Glob] pattern for the input archives.
+	// Sign skips .sha256 files and computes checksums from the output archives.
 	FilesGlob string
 	// OutputRoot is a required directory for signed/ and diag/ outputs.
 	OutputRoot string

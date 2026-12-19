@@ -2,9 +2,11 @@
      Licensed under the MIT License. -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <!-- Only signing targets run. Don't include staged files or restore framework packages. -->
     <TargetFramework>netstandard2.0</TargetFramework>
     <EnableDefaultItems>false</EnableDefaultItems>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <!-- The temporary project isn't next to the caller's NuGet.config. -->
     <RestoreConfigFile Condition="Exists('$(MSBuildStartupDirectory)/NuGet.config')">$(MSBuildStartupDirectory)/NuGet.config</RestoreConfigFile>
   </PropertyGroup>
 

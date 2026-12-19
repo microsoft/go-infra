@@ -1,115 +1,78 @@
 # Sign release archives with MicroBuild
 
-The `github.com/microsoft/go-infra/signgo` package signs release archives with
-Microsoft MicroBuild. Call it from your project's release command and define
-your signing profiles and archive rules in Go. The package embeds the
-[MSBuild project](Sign.csproj) and ships with the root `go-infra` module.
+The `signgo` package signs local release archives with [MicroBuild Signing](https://dev.azure.com/devdiv/DevDiv/_wiki/wikis/DevDiv.wiki/650/MicroBuild-Signing) (internal Microsoft link).
+In real signing mode, every archive gets both a detached PGP signature and an Authenticode-signed catalog.
+The first rule matching the archive's filename determines how `signgo` processes its contents **before** signing the archive:
 
-The package signs selected files in Windows ZIPs and hardens and notarizes
-selected binaries in macOS tarballs. It repacks those archives before signing
-the archive itself. Archive-only rules leave the input unchanged. Every release archive gets
-a detached PGP signature (`.sig`), SHA-256 checksum (`.sha256`, suitable for
-`sha256sum -c`), and an Authenticode catalog (`.cat`). macOS
-notarization applies to the binaries; no ticket is stapled to the tarball.
+* `WindowsZIP`: Sign the selected files with Authenticode, then repack the ZIP.
+* `MacOSTarGz`: Harden and sign the selected binaries, submit those binaries for notarization, then repack the tarball.
+* `ArchiveOnly`: Leave the archive's contents unchanged.
 
-## Use the package
+## Example
 
-Pass a context, an input glob, an output root, and your signing policy to
-`signgo.Sign`. Use `context.WithTimeout` to limit the signing run. On
-cancellation, the signer still collects diagnostics and cleans up. Use
-`errors.Is` to check for `context.Canceled` or `context.DeadlineExceeded`.
+This example uses one rule to sign every `.exe` in `widget.zip` and produce both signatures for the repacked ZIP.
+Pass your project's MicroBuild profile names as `windowsProfile` and `pgpProfile`.
 
 ```go
 package release
 
 import (
-    "context"
-    "path/filepath"
+	"context"
 
-    "github.com/microsoft/go-infra/signgo"
+	"github.com/microsoft/go-infra/signgo"
 )
 
-func signRelease(ctx context.Context, input, output string) error {
-    return signgo.Sign(ctx, signgo.Options{
-        FilesGlob:  filepath.Join(input, "*"),
-        OutputRoot: output,
-        Mode:       signgo.Test,
-        Policy: signgo.Policy{
-            WindowsProfile:   "YourWindowsProfile",
-            PGPProfile:       "YourPGPProfile",
-            MacHardenProfile: "YourMacHardenProfile",
-            MacAppName:       "YourNotarizationApp",
-            Archives: []signgo.ArchiveRule{
-                {Match: "widget-*-win.zip", Kind: signgo.WindowsZIP, Entries: []string{"*.exe", "*.dll"}},
-                {Match: "widget-*-mac.tgz", Kind: signgo.MacOSTarGz, Entries: []string{"widget/bin/*"}},
-                {Match: "widget-*.tar.gz", Kind: signgo.ArchiveOnly},
-            },
-        },
-    })
+func signWidget(ctx context.Context, windowsProfile, pgpProfile string) error {
+	return signgo.Sign(ctx, signgo.Options{
+		FilesGlob:  "widget.zip",
+		OutputRoot: "out",
+		Mode:       signgo.Real,
+		Policy: signgo.Policy{
+			WindowsProfile: windowsProfile,
+			PGPProfile:     pgpProfile,
+			Archives: []signgo.ArchiveRule{
+				{Match: "*.zip", Kind: signgo.WindowsZIP, Entries: []string{"*.exe"}},
+			},
+		},
+	})
 }
 ```
 
-Under `OutputRoot`, `signed/` contains the finished archives and their
-signatures, catalogs, and checksums; `diag/` contains diagnostics. Start with
-both directories clean: the signer does not clear previous outputs. Publish
-only `signed/` from a successful **real** signing run.
+On success, `out/signed/` contains:
 
-The signer removes its private temporary directory after collecting diagnostics,
-even if a signing step fails. It ignores and regenerates input `.sha256` files
-and rejects unrecognized archive names.
+| File | Contents |
+| --- | --- |
+| `widget.zip` | The repacked ZIP with its executables signed using `WindowsProfile`. |
+| `widget.zip.sig` | A detached signature of the repacked ZIP using `PGPProfile`. |
+| `widget.zip.cat` | A catalog of the same ZIP, signed using `WindowsProfile`. |
+| `widget.zip.sha256` | The repacked ZIP's checksum for `sha256sum -c`. |
+
+`FilesGlob` can also select multiple archives.
+`Sign` skips input `.sha256` files and computes new checksums from the final archives in `signed/`.
+It reports an error if any other input has no matching rule.
+Start with an empty output directory because `Sign` does not clear previous results.
+It collects diagnostics in `diag/` even if signing fails or the caller cancels the context.
+
+For macOS archives, also set `MacHardenProfile` to your project's hardening profile name and `MacAppName` to the app name registered for notarization.
+See [ArchiveRule](policy.go) for entry matching, including how to select files in subdirectories.
 
 ## Signing modes
 
-| Signing mode | Behavior |
-| --- | --- |
-| `signgo.Test` (default) | Extracts and repacks without MicroBuild on any OS. Writes a placeholder `.sig` containing the final archive's SHA-256, not a signature. |
-| `signgo.Real` | Builds the bundled project in a private temporary directory for each nonempty signing pass. Requires an authorized Windows signing job with .NET and the MicroBuild signing plugin. |
+`signgo.Real` requires an authorized Windows signing job with a .NET SDK, the MicroBuild signing plugin, and the Windows SDK's MakeCat tool.
+Set `Options.NuGetConfigDir` to the directory containing your project's `NuGet.config` to restrict package restore to approved feeds.
+By default, `dotnet` runs in the caller's working directory.
 
-On Windows the signer looks for `makecat.exe` in this order:
+`signgo.Test` (the default) runs locally without MicroBuild or .NET.
+It writes a placeholder `.sig` instead of a signature and creates an unsigned catalog only if MakeCat is available.
+If MakeCat runs and fails, both modes report the error.
 
-1. The SDK root named by the optional `WindowsSdkDir` environment variable.
-2. `PATH`.
-3. The standard `Windows Kits\10` installation under `Program Files (x86)` (or `Program Files` on 32-bit Windows).
-
-For each SDK root it picks the newest `bin\<version>\<host-architecture>`
-directory containing MakeCat. A standard Windows SDK install needs no `PATH`
-setup. On other platforms only `PATH` is searched.
-
-Test signing generates unsigned catalogs if MakeCat is available. If it is
-missing, test signing skips the catalog and real signing fails. The `.cdf`
-definition is retained in `diag/sign-work-archives.nonproduction.tar.gz`.
-A MakeCat execution error fails either mode.
-
-## Signing policy
-
-Rules match archive **basenames**, in order; the first match wins. `ArchiveOnly`
-signs the whole file without inspecting or repacking it. For `WindowsZIP` and
-`MacOSTarGz`, the entry patterns must match at least one regular file in
-each archive. Otherwise `Sign` fails before sending any files to MicroBuild.
-
-Entry patterns without `/` match a basename at any depth; patterns with `/`
-match a full archive path. Use `path.Join("bin", "*.exe")` for archive
-patterns, not `filepath.Join`: on Windows the latter inserts backslashes,
-which escape glob characters. Use `filepath.Join` for `FilesGlob` on disk.
-All policy patterns use case-sensitive [Go path globs](https://pkg.go.dev/path#Match);
-`*` does not cross `/`. Selected macOS binaries must have unique basenames
-because MicroBuild receives them together in a flat ZIP.
-
-Every policy requires `PGPProfile` for detached signatures and `WindowsProfile`
-for catalogs. Only policies with a `MacOSTarGz` rule also require
-`MacHardenProfile` for hardening the selected binaries and `MacAppName` for
-their subsequent notarization. Use profiles and an app name authorized for
-**your** project.
-
-Real signing restores `Microsoft.VisualStudioEng.MicroBuild.Core` using
-NuGet's normal package sources unless a `NuGet.config` is present in the
-working directory. Set `Options.NuGetConfigDir` to run `dotnet` in a directory
-containing your project's `NuGet.config` to restrict restore to approved feeds.
-Test mode needs neither .NET nor `NuGet.config`.
+On Windows, `signgo` looks for `makecat.exe` in `WindowsSdkDir`, then `PATH`, then the standard Windows Kits installation.
+For each SDK root it selects the newest version with MakeCat for the host architecture.
+On other platforms it checks only `PATH`.
 
 ## Testing the signer
 
-Run `go test ./signgo` from the go-infra root. On Windows, the catalog
-tests verify the published archives. Tests that require MakeCat skip automatically
-if it is not installed. If a .NET SDK is also installed, a local test feed
-exercises the bundled project without MicroBuild, credentials, or a signing service.
+Run `go test ./signgo` from the repository root.
+The tests create their own archives in temporary directories.
+On Windows with MakeCat, they verify the catalogs against those local archives.
+The .NET integration tests use a local NuGet feed and a stand-in for the signing plugin, not a live signing service.

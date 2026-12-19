@@ -11,6 +11,8 @@ import (
 )
 
 // Policy defines a project's MicroBuild signing profiles and archive rules.
+// WindowsProfile and PGPProfile must be nonempty, even for [ArchiveOnly]
+// rules. Use the profile names authorized for your project.
 type Policy struct {
 	// WindowsProfile signs catalogs for all archives and selected Windows binaries.
 	WindowsProfile string
@@ -19,7 +21,9 @@ type Policy struct {
 	// MacHardenProfile and MacAppName are required only for [MacOSTarGz] rules.
 	MacHardenProfile string
 	MacAppName       string
-	// Archives is checked in order. The first matching rule wins.
+	// Archives selects how to process each archive's contents. The first
+	// matching rule wins. In [Real] mode every resulting archive gets both
+	// a detached PGP signature and an Authenticode-signed catalog.
 	Archives []ArchiveRule
 }
 
@@ -31,7 +35,9 @@ type ArchiveRule struct {
 	// Entries are [path.Match] patterns for files in the archive. Patterns
 	// without a slash match base names at any depth; others match full paths.
 	// Use [path.Join] to build patterns. For [WindowsZIP] and [MacOSTarGz],
-	// at least one regular file in each archive must match.
+	// at least one regular file in each archive must match. Selected macOS
+	// files must have unique base names (ignoring case) because they are
+	// submitted together in a flat ZIP.
 	Entries []string
 }
 
