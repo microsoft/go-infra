@@ -160,16 +160,14 @@ func handleReviewGH(p subcmd.ParseFunc) error {
 	// to avoid adding unrelated changes to the staged review. Now that we've
 	// pulled both commits locally, we must also have the shared base, and we
 	// don't need to use another GitHub API call to get this done.
-	mergeBaseCommit, err := gitcmd.CombinedOutput(
+	mergeBaseCommit, err := gitcmd.MergeBase(
 		rootDir,
-		"merge-base",
 		pr.GetBase().GetSHA(),
 		pr.GetHead().GetSHA(),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to find merge base between head and base branches: %v", err)
 	}
-	mergeBaseCommit = strings.TrimSpace(mergeBaseCommit)
 
 	// Create a temporary directory to store before/after patch files.
 	tempDir, err := os.MkdirTemp("", "git-go-patch-review-patches-*")
