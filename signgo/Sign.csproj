@@ -1,0 +1,28 @@
+<!-- Copyright (c) Microsoft Corporation.
+     Licensed under the MIT License. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Only signing targets run. Don't include staged files or restore framework packages. -->
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <!-- The temporary project isn't next to the caller's NuGet.config. -->
+    <RestoreConfigFile Condition="Exists('$(MSBuildStartupDirectory)/NuGet.config')">$(MSBuildStartupDirectory)/NuGet.config</RestoreConfigFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.VisualStudioEng.MicroBuild.Core" Version="1.0.0" />
+  </ItemGroup>
+  <Import Project="$(FilesToSignPropsFile)" Condition="'$(FilesToSignPropsFile)' != ''" />
+
+  <Target Name="PrepSign" BeforeTargets="AfterBuild">
+    <PropertyGroup>
+      <OutDir>$([MSBuild]::NormalizeDirectory('$(SignFilesDir)'))</OutDir>
+    </PropertyGroup>
+  </Target>
+
+  <!-- The installed MicroBuild signing plugin replaces this target. -->
+  <Target Name="SignFiles" BeforeTargets="PrepSign">
+    <Error Text="The MicroBuild signing plugin is not installed." />
+  </Target>
+</Project>
