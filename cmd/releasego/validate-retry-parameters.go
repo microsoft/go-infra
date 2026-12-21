@@ -20,10 +20,17 @@ func init() {
 		Name:    "validate-retry-parameters",
 		Summary: "Check retry field labels and set the Azure DevOps polling variables.",
 		Description: `
-Reads the retry fields from the RELEASE_RETRY_PARAMETERS JSON environment variable.
-Each field sets a polling variable of the same name. The command uses plain
-values as supplied. For a copied 'fieldName=value' entry, it checks that the
-name matches the field and sets the variable to the part after '='.
+Sets 'poll*' Azure DevOps variables from the JSON in RELEASE_RETRY_PARAMETERS,
+using the JSON keys as variable names.
+
+Values without '=' pass through unchanged.
+
+If the JSON value contains '=', the part before the first '=' must match the
+JSON key, ignoring case. The command uses the part after the first '=' as the
+variable value. That part must not be empty or equal to 'nil' (ignoring case).
+
+If any entry fails these checks, the command returns an error without setting
+any variables.
 `,
 		Handle: handleValidateRetryParameters,
 	})
