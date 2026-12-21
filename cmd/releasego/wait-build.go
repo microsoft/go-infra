@@ -35,6 +35,7 @@ and logs.
 
 func handleWaitBuild(p subcmd.ParseFunc) error {
 	id := flag.Int("id", 0, "[Required] The AzDO build ID (not build number) to query.")
+	pipelineID := flag.Int("pipeline-id", 0, "If set, require the build to belong to this AzDO pipeline.")
 	pollDelaySeconds := flag.Int("poll-delay", 5, "Number of seconds to wait between each poll attempt.")
 	azdoFlags := azdo.BindClientFlags()
 
@@ -82,6 +83,7 @@ func handleWaitBuild(p subcmd.ParseFunc) error {
 	}
 	sequentialFlakyErrors = 0
 
+	checkPipeline := *pipelineID != 0
 	for {
 		b, err := c.GetBuild(ctx, build.GetBuildArgs{
 			BuildId: id,
@@ -97,6 +99,12 @@ func handleWaitBuild(p subcmd.ParseFunc) error {
 
 		if b == nil || b.Status == nil {
 			return fmt.Errorf("build %d response did not contain a status", *id)
+		}
+		if checkPipeline {
+			if err := verifyBuildPipeline(b, *id, *pipelineID); err != nil {
+				return err
+			}
+			checkPipeline = false
 		}
 		url, _ := azdo.GetBuildWebURL(b)
 
@@ -120,6 +128,16 @@ func handleWaitBuild(p subcmd.ParseFunc) error {
 		break
 	}
 
+	return nil
+}
+
+func verifyBuildPipeline(b *build.Build, id, pipelineID int) error {
+	if b == nil || b.Definition == nil || b.Definition.Id == nil {
+		return fmt.Errorf("build %d has no pipeline definition ID", id)
+	}
+	if got := *b.Definition.Id; got != pipelineID {
+		return fmt.Errorf("build %d belongs to pipeline %d, expected pipeline %d", id, got, pipelineID)
+	}
 	return nil
 }
 

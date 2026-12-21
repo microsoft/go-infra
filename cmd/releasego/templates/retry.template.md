@@ -110,13 +110,13 @@ For an overview of the release process, see [the release process docs](https://g
 {{ if .LastNonNilEnv }}
 {{ nextListEntry }} Copy this value:
 
-**{{ .LastNonNilEnv.Value }}**
+**{{ .LastNonNilEnv.LabeledValue }}**
 {{ end }}
 
 {{ nextListEntry }} Press **Run new**
 
 {{ if .LastNonNilEnv }}
-{{ nextListEntry }} Paste the number into field **{{ .LastNonNilEnv.Index }}**
+{{ nextListEntry }} Paste the value, including its field label, into field **{{ .LastNonNilEnv.Index }}**
 {{ end }}
 
 {{ if .Checkboxes }}
