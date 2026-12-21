@@ -7,9 +7,12 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
+	"strconv"
 	"time"
 
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
 	"github.com/microsoft/go-infra/azdo"
 	"github.com/microsoft/go-infra/buildreport"
 	"github.com/microsoft/go-infra/githubutil"
@@ -22,8 +25,8 @@ func init() {
 		Summary: "Report release build's status to a GitHub issue",
 		Description: `
 
-This command uses the environment to find the AzDO Collection URI and Project to create web URLs for
-builds being reported about. Other info about the build must be passed via the required flags.
+This command defaults to the current AzDO collection and project for build URLs. If -pipeline-id
+is set, it checks the build's pipeline definition before updating the issue and requires -azdopat.
 `,
 		Handle: handleReport,
 	})
@@ -41,6 +44,8 @@ func handleReport(p subcmd.ParseFunc) error {
 
 	buildPipeline := flag.String("build-pipeline", "", "[Required] The name of the build pipeline.")
 	buildID := flag.String("build-id", "", "[Required] The build ID to report.")
+	pipelineID := flag.Int("pipeline-id", 0, "If set, require the build to belong to this AzDO pipeline.")
+	azdoFlags := azdo.BindClientFlagsWithEnvDefaults()
 
 	start := flag.Bool("build-start", false, "Assign the current time as the start time of the reported build.")
 
@@ -71,6 +76,33 @@ func handleReport(p subcmd.ParseFunc) error {
 		return err
 	}
 
+	ctx := context.Background()
+	if *pipelineID != 0 {
+		// Match the build ID parsing of wait-build's integer flag.
+		id, err := strconv.ParseInt(*buildID, 0, strconv.IntSize)
+		if err != nil || id <= 0 {
+			return fmt.Errorf("invalid build ID %q", *buildID)
+		}
+		if err := azdoFlags.EnsureAssigned(); err != nil {
+			return err
+		}
+		client, err := azdo.NewBuildClient(ctx, azdoFlags.NewConnection())
+		if err != nil {
+			return err
+		}
+		b, err := client.GetBuild(ctx, build.GetBuildArgs{
+			BuildId: new(int(id)),
+			Project: azdoFlags.Proj,
+		})
+		if err != nil {
+			return fmt.Errorf("get build %d: %w", id, err)
+		}
+		if err := verifyBuildPipeline(b, int(id), *pipelineID); err != nil {
+			return err
+		}
+		*buildID = strconv.FormatInt(id, 10)
+	}
+
 	s := buildreport.State{
 		Version:    *version,
 		Name:       *buildPipeline,
@@ -80,8 +112,7 @@ func handleReport(p subcmd.ParseFunc) error {
 	if *start {
 		s.StartTime = s.LastUpdate
 	}
-	// Assume we're always reporting on a build in the same collection/project as the current build.
-	s.URL = azdo.GetBuildURL(azdo.GetEnvCollectionURI(), azdo.GetEnvProject(), s.ID)
+	s.URL = azdo.GetBuildURL(*azdoFlags.Org, *azdoFlags.Proj, s.ID)
 
 	buildStatus := azdo.GetEnvAgentJobStatus()
 	if *status != "" {
@@ -104,6 +135,5 @@ func handleReport(p subcmd.ParseFunc) error {
 	}
 
 	log.Printf("Reporting %#v\n", s)
-	ctx := context.Background()
 	return buildreport.Update(ctx, owner, name, *gitHubAuthFlags, *issue, s)
 }

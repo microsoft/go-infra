@@ -72,10 +72,6 @@ extends:
               releaseIssue: ${{ parameters.releaseIssue }}
               retryParameters:
                 poll1MicrosoftGoInnerloopBuildID: ${{ parameters.poll1MicrosoftGoInnerloopBuildID }}
-              variables:
-                # The status report can run even if waiting fails. Keep the reporting ID separate
-                # from the retry input so only a queued or verified build gets reported.
-                MicrosoftGoInnerloopBuildID: nil
               steps:
                 - ${{ if eq(parameters.poll1MicrosoftGoInnerloopBuildID, 'nil') }}:
                   # When queueing a build, AzDO requires the given Commit is reachable from Branch, and the
@@ -107,8 +103,6 @@ extends:
                   # here in the release pipeline that does.
                   # https://github.com/microsoft/go-lab/issues/59
                   - script: |
-                      # Record the queued ID before retention so it can still be reported if retention fails.
-                      printf '##vso[task.setvariable variable=MicrosoftGoInnerloopBuildID]%s\n' "$POLL1MICROSOFTGOINNERLOOPBUILDID"
                       releasego retain-build \
                         -id "$POLL1MICROSOFTGOINNERLOOPBUILDID" \
                         -org 'https://dev.azure.com/dnceng/' \
@@ -122,7 +116,7 @@ extends:
                       version: ${{ parameters.releaseVersion }}
                       condition: succeeded()
                       buildPipeline: microsoft-go-innerloop (unofficial)
-                      buildID: $(MicrosoftGoInnerloopBuildID)
+                      buildID: $(poll1MicrosoftGoInnerloopBuildID)
                       buildStatus: '?'
                       start: true
                       reason: queued build
@@ -131,17 +125,18 @@ extends:
                     releasego wait-build \
                       -id "$POLL1MICROSOFTGOINNERLOOPBUILDID" \
                       -pipeline-id '$(GoInnerloopPipelineID)' \
-                      -set-azdo-variable MicrosoftGoInnerloopBuildID \
                       -org 'https://dev.azure.com/dnceng/' \
                       -proj 'internal' \
                       -azdopat '$(System.AccessToken)'
                   displayName: ⌚ Wait for innerloop
                   timeoutInMinutes: 120
+                # The report can run after a failed wait, so it checks the pipeline itself.
                 - template: ../steps/report.yml
                   parameters:
                     releaseIssue: ${{ parameters.releaseIssue }}
                     version: ${{ parameters.releaseVersion }}
-                    condition: and(succeededOrFailed(), ne(variables.MicrosoftGoInnerloopBuildID, 'nil'))
+                    condition: and(succeededOrFailed(), ne(coalesce(variables.poll1MicrosoftGoInnerloopBuildID, 'nil'), 'nil'))
                     buildPipeline: microsoft-go-innerloop (unofficial)
-                    buildID: $(MicrosoftGoInnerloopBuildID)
+                    buildID: $(poll1MicrosoftGoInnerloopBuildID)
+                    buildPipelineID: $(GoInnerloopPipelineID)
                     reason: innerloop status
