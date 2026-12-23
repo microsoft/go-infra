@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding"
+	"errors"
 	"hash"
 	"testing"
 )
@@ -39,18 +40,20 @@ func fuzzHash(f *testing.F, fn func() hash.Hash) {
 		}
 
 		var h2 hash.Hash
-		// CNG backend does not implement BinaryMarshaler, but it does expose a Clone method.
-		if _, ok := h.(encoding.BinaryMarshaler); ok {
-			state, err := h.(encoding.BinaryMarshaler).MarshalBinary()
-			if err != nil {
-				t.Errorf("could not marshal: %v", err)
+		if m, ok := h.(encoding.BinaryMarshaler); ok {
+			state, err := m.MarshalBinary()
+			if err == nil {
+				h2 = fn()
+				if err := h2.(encoding.BinaryUnmarshaler).UnmarshalBinary(state); err != nil {
+					t.Fatalf("could not unmarshal: %v", err)
+				}
+			} else if !errors.Is(err, errors.ErrUnsupported) {
+				t.Fatalf("could not marshal: %v", err)
 			}
-			h2 = fn()
-			if err := h2.(encoding.BinaryUnmarshaler).UnmarshalBinary(state); err != nil {
-				t.Errorf("could not unmarshal: %v", err)
-			}
-		} else {
-			h2, err = h.(interface{ Clone() (hash.Hash, error) }).Clone()
+		}
+		// CNG implements BinaryMarshaler but only supports cloning the hash state.
+		if h2 == nil {
+			h2, err = h.(hash.Cloner).Clone()
 			if err != nil {
 				t.Fatal(err)
 			}

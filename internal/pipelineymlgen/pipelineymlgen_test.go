@@ -204,7 +204,7 @@ func TestIndividualFileErrors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Failed to read YAML file %s: %v", file, err)
 			}
-			e := &EvalState{File: file}
+			e := &EvalState{File: filepath.ToSlash(file)}
 			n, err := e.evalFileWithConfig(nil, docs[0])
 			if err != nil {
 				goldentest.CheckFullPath(

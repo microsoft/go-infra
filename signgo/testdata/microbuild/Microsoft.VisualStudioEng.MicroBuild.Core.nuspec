@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<!-- Copyright (c) Microsoft Corporation.
+     Licensed under the MIT License. -->
+<package>
+  <metadata>
+    <id>Microsoft.VisualStudioEng.MicroBuild.Core</id>
+    <version>1.0.0</version>
+    <authors>go-infra tests</authors>
+    <description>Offline test double for the archive signer.</description>
+  </metadata>
+</package>
