@@ -104,7 +104,7 @@ extends:
                   # https://github.com/microsoft/go-lab/issues/59
                   - script: |
                       releasego retain-build \
-                        -id "$POLL1MICROSOFTGOINNERLOOPBUILDID" \
+                        -id '$(poll1MicrosoftGoInnerloopBuildID)' \
                         -org 'https://dev.azure.com/dnceng/' \
                         -proj 'internal' \
                         -azdopat '$(System.AccessToken)'
@@ -121,6 +121,7 @@ extends:
                       start: true
                       reason: queued build
 
+                # A retry ID can be pasted by hand. Read it as data rather than expanding it into the script.
                 - script: |
                     releasego wait-build \
                       -id "$POLL1MICROSOFTGOINNERLOOPBUILDID" \

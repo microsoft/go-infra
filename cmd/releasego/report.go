@@ -78,10 +78,9 @@ func handleReport(p subcmd.ParseFunc) error {
 
 	ctx := context.Background()
 	if *pipelineID != 0 {
-		// Match the build ID parsing of wait-build's integer flag.
-		id, err := strconv.ParseInt(*buildID, 0, strconv.IntSize)
-		if err != nil || id <= 0 {
-			return fmt.Errorf("invalid build ID %q", *buildID)
+		id, err := parseBuildID(*buildID)
+		if err != nil {
+			return err
 		}
 		if err := azdoFlags.EnsureAssigned(); err != nil {
 			return err
@@ -91,16 +90,16 @@ func handleReport(p subcmd.ParseFunc) error {
 			return err
 		}
 		b, err := client.GetBuild(ctx, build.GetBuildArgs{
-			BuildId: new(int(id)),
+			BuildId: &id,
 			Project: azdoFlags.Proj,
 		})
 		if err != nil {
 			return fmt.Errorf("get build %d: %w", id, err)
 		}
-		if err := verifyBuildPipeline(b, int(id), *pipelineID); err != nil {
+		if err := verifyBuildPipeline(b, id, *pipelineID); err != nil {
 			return err
 		}
-		*buildID = strconv.FormatInt(id, 10)
+		*buildID = strconv.Itoa(id)
 	}
 
 	s := buildreport.State{

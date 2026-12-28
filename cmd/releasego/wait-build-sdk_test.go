@@ -131,6 +131,13 @@ func TestWaitBuildPipeline(t *testing.T) {
 	}
 }
 
+func TestWaitBuildRejectsNegativeID(t *testing.T) {
+	err := runAzureCommand(t, handleWaitBuild, "-id=-1")
+	if err == nil || !strings.Contains(err.Error(), `invalid build ID "-1"`) {
+		t.Fatalf("error = %v, want rejection of a negative build ID", err)
+	}
+}
+
 func TestWaitBuildRetryLimit(t *testing.T) {
 	logs := captureLogs(t)
 	const body = "<html>persistent outage</html>"

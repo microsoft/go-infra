@@ -5,9 +5,12 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
+	"strconv"
 	"strings"
 
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7/build"
 	"github.com/microsoft/go-infra/buildmodel/buildassets"
 	"github.com/microsoft/go-infra/goversion"
 	"github.com/microsoft/go-infra/subcmd"
@@ -28,6 +31,25 @@ func main() {
 
 func tagFlag() *string {
 	return flag.String("tag", "", "[Required] The tag name.")
+}
+
+func parseBuildID(value string) (int, error) {
+	// Preserve the numeric syntax accepted by wait-build's original flag.Int.
+	id, err := strconv.ParseInt(value, 0, strconv.IntSize)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("invalid build ID %q: expected a positive integer", value)
+	}
+	return int(id), nil
+}
+
+func verifyBuildPipeline(b *build.Build, id, pipelineID int) error {
+	if b == nil || b.Definition == nil || b.Definition.Id == nil {
+		return fmt.Errorf("build %d has no pipeline definition ID", id)
+	}
+	if got := *b.Definition.Id; got != pipelineID {
+		return fmt.Errorf("build %d belongs to pipeline %d, expected pipeline %d", id, got, pipelineID)
+	}
+	return nil
 }
 
 // versionBranch determines the upstream branch that a given release version belongs to.
