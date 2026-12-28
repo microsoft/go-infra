@@ -27,13 +27,13 @@ For an overview of the release process, see [the release process docs](https://g
 
 1 -  Copy this value:
 
-**8**
+**poll4MicrosoftGoImagesPRNumber=8**
 
 
 2 -  Press **Run new**
 
 
-3 -  Paste the number into field **4**
+3 -  Paste the value, including its field label, into field **4**
 
 
 

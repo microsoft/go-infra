@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/microsoft/go-infra/githubutil"
 	"github.com/microsoft/go-infra/subcmd"
 )
 
@@ -130,6 +132,59 @@ func TestAzureSDKGetBuildInfo(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in command output %q", want, out)
 		}
+	}
+}
+
+func TestReportBuildPipeline(t *testing.T) {
+	for _, tt := range []struct {
+		name, body, wantError string
+		pipelineID, wantCalls int
+	}{
+		{
+			name:       "matching failed build",
+			body:       `{"id":123,"definition":{"id":456},"status":"completed","result":"failed"}`,
+			pipelineID: 456,
+			wantCalls:  1,
+		},
+		{
+			name:       "successful build from the wrong pipeline",
+			body:       `{"id":123,"definition":{"id":789},"status":"completed","result":"succeeded"}`,
+			pipelineID: 456,
+			wantCalls:  1,
+			wantError:  "build 123 belongs to pipeline 789, expected pipeline 456",
+		},
+		{
+			name: "no pipeline check requested",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			s := newAzureSDKServer(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Method != http.MethodGet || r.URL.Path != "/collection/My Project/_apis/build/builds/123" {
+					t.Errorf("unexpected build request: %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+					return
+				}
+				writeAzureSDKResponse(t, w, tt.body)
+			})
+			t.Setenv("SYSTEM_COLLECTIONURI", s.URL+"/collection")
+			t.Setenv("SYSTEM_TEAMPROJECT", "My Project")
+
+			// With no GitHub credentials, the report stops before contacting GitHub.
+			err := runAzureCommand(t, handleReport, "-repo=o/r", "-i=42", "-build-pipeline=innerloop",
+				"-build-id=123", "-build-status=Failed", fmt.Sprintf("-pipeline-id=%d", tt.pipelineID), "-azdopat="+sdkTestPAT)
+			if tt.wantError == "" {
+				if !errors.Is(err, githubutil.ErrNoAuthProvided) {
+					t.Fatalf("error = %v, want the report to reach GitHub authentication", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+				t.Fatalf("error = %v, want %q", err, tt.wantError)
+			}
+			if got := int(calls.Load()); got != tt.wantCalls {
+				t.Errorf("build lookups = %d, want %d", got, tt.wantCalls)
+			}
+		})
 	}
 }
 

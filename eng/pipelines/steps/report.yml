@@ -32,6 +32,10 @@ parameters:
   - name: buildID
     type: string
     default: '$(Build.BuildId)'
+  # The expected pipeline definition ID, or 0 to report without verifying it.
+  - name: buildPipelineID
+    type: string
+    default: '0'
   - name: buildStatus
     type: string
     default: '$(Agent.JobStatus)'
@@ -48,7 +52,9 @@ steps:
           -repo '${{ parameters.repo }}' \
           -version '${{ parameters.version }}' \
           -build-pipeline '${{ parameters.buildPipeline }}' \
-          -build-id '${{ parameters.buildID }}' \
+          -build-id "$REPORT_BUILD_ID" \
+          -pipeline-id '${{ parameters.buildPipelineID }}' \
+          -azdopat "$SYSTEM_ACCESSTOKEN" \
           -build-status '${{ parameters.buildStatus }}' \
           -build-start=${{ parameters.start }} \
           -github-app-client-id '$(GitHubApp-bot-for-go-client-id)' \
@@ -56,3 +62,7 @@ steps:
           -github-app-private-key '$(GitHubApp-bot-for-go-private-key-pem)'
       displayName: 📣 Report ${{ parameters.reason }}
       condition: ${{ parameters.condition }}
+      env:
+        REPORT_BUILD_ID: ${{ parameters.buildID }}
+        ${{ if ne(parameters.buildPipelineID, '0') }}:
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
