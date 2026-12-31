@@ -6,7 +6,7 @@ module github.com/microsoft/go-infra
 go 1.26.0
 
 require (
-	github.com/AzureAD/microsoft-authentication-library-for-go v1.10.1
+	github.com/AzureAD/microsoft-authentication-library-for-go v1.11.0
 	github.com/Masterminds/sprig/v3 v3.3.0
 	github.com/go-test/deep v1.2.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
